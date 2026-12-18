@@ -5,9 +5,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.io.IOException
 import java.net.InetAddress
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLSocket
 
@@ -18,6 +20,7 @@ class LanIdentityTest {
         val other = LanIdentity.create()
         assertNotEquals(identity.fingerprint, other.fingerprint)
         val loopback = InetAddress.getLoopbackAddress()
+        val handshakesCompleted = AtomicInteger()
         val worker = Executors.newSingleThreadExecutor()
         try {
             identity.context.serverSocketFactory.createServerSocket(0, 2, loopback).use { server ->
@@ -28,9 +31,10 @@ class LanIdentityTest {
                             peer.soTimeout = 5_000
                             try {
                                 peer.startHandshake()
+                                handshakesCompleted.incrementAndGet()
                                 peer.outputStream.write(42)
-                            } catch (_: SSLHandshakeException) {
-                                // The other pin deliberately rejects the certificate.
+                            } catch (_: IOException) {
+                                // A rejected TLS 1.3 peer may close or reset before ServerFinished completes.
                             }
                         }
                     }
@@ -47,6 +51,7 @@ class LanIdentityTest {
                     assertThrows(SSLHandshakeException::class.java) { socket.startHandshake() }
                 }
                 accepted.get(6, TimeUnit.SECONDS)
+                assertEquals(1, handshakesCompleted.get())
             }
         } finally {
             worker.shutdownNow()
