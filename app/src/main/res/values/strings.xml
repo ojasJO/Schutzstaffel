@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Camera Multiplayer</string>
+    <string name="local_play">Local play</string>
+    <string name="internet_play">Internet play</string>
+    <string name="settings">Settings</string>
+    <string name="camera_check">Camera check</string>
+    <string name="back">Back</string>
+    <string name="local_unavailable">Local rooms are unavailable in this build.</string>
+    <string name="internet_unavailable">Internet rooms are unavailable in this build.</string>
+    <string name="app_settings">Open app settings</string>
+    <string name="camera_needed">Allow camera access to check the rear camera on this phone.</string>
+    <string name="camera_denied">Camera access was denied. Try again to run the camera check.</string>
+    <string name="camera_settings_needed">Camera access is off. You can enable it under Permissions in Android app settings.</string>
+    <string name="camera_access">Allow camera access</string>
+    <string name="camera_retry">Try again</string>
+    <string name="camera_unavailable">This device does not have a rear camera.</string>
+    <string name="camera_preview_unavailable">Camera preview is unavailable in this build.</string>
+</resources>

@@ -1,0 +1,487 @@
+package dev.cameramatch.app
+
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.SystemClock
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import dev.cameramatch.camera.CameraSession
+import dev.cameramatch.camera.CameraStatus
+import dev.cameramatch.lan.LanInvitation
+import dev.cameramatch.lan.LanQr
+import dev.cameramatch.protocol.RoomPhase
+import dev.cameramatch.vision.LocalObservation
+import dev.cameramatch.vision.ObservationRing
+import dev.cameramatch.vision.Point
+import dev.cameramatch.vision.ReticleResult
+import dev.cameramatch.vision.YolactModel
+import dev.cameramatch.vision.assessReticle
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun MatchScreen(
+    activity: ComponentActivity,
+    online: Boolean,
+    permission: CameraPermission,
+    requestCamera: () -> Unit,
+    openSettings: () -> Unit,
+    goHome: () -> Unit,
+) {
+    val client = remember(activity) { MatchController(activity.applicationContext) }
+    val settings = gameSettings(activity)
+    var foreground by remember { mutableStateOf(true) }
+    var scanning by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var modelFailure by remember { mutableStateOf<String?>(null) }
+    var observation by remember { mutableStateOf<LocalObservation?>(null) }
+    val frames = remember { ObservationRing() }
+    var generation by remember { mutableStateOf<Long?>(null) }
+    var lastFreshMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val state = client.snapshot
+    val own = client.player
+    val phase = state?.phase
+    val round = phase == RoomPhase.ROOM_PHASE_ACTIVE || phase == RoomPhase.ROOM_PHASE_COUNTDOWN
+    val showCamera = foreground && permission == CameraPermission.Granted &&
+        phase in setOf(RoomPhase.ROOM_PHASE_LOBBY, RoomPhase.ROOM_PHASE_CALIBRATION, RoomPhase.ROOM_PHASE_COUNTDOWN, RoomPhase.ROOM_PHASE_ACTIVE)
+
+    DisposableEffect(activity, client) {
+        val lifecycle = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_START) {
+                foreground = event == Lifecycle.Event.ON_START
+                client.foreground(foreground)
+                if (!foreground) {
+                    frames.invalidate(SystemClock.elapsedRealtimeNanos())
+                    observation = null
+                    generation = null
+                }
+            }
+        }
+        activity.lifecycle.addObserver(lifecycle)
+        onDispose { activity.lifecycle.removeObserver(lifecycle); client.close() }
+    }
+    DisposableEffect(round) {
+        if (round) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+    LaunchedEffect(client) {
+        while (true) {
+            now = SystemClock.elapsedRealtime()
+            client.heartbeat()
+            if (frames.select(now * 1_000_000, generation) != null) lastFreshMs = now
+            delay(40)
+        }
+    }
+
+    val current = frames.select(SystemClock.elapsedRealtimeNanos(), generation)
+    val center = observation?.let { Point(it.previewWidth / 2.0, it.previewHeight / 2.0) }
+    val evaluated = if (center == null || generation == null) ReticleResult.STALE
+    else assessReticle(current, center, SystemClock.elapsedRealtimeNanos(), checkNotNull(generation))
+
+    if (scanning && permission == CameraPermission.Granted && client.welcome == null) {
+        Box(Modifier.fillMaxSize()) {
+            InviteScanner(activity) {
+                scanning = false
+                client.joinLan(it)
+            }
+            TextButton(onClick = { scanning = false }, modifier = Modifier.safeDrawingPadding().align(Alignment.TopStart)) {
+                Text("Cancel scan", color = Color.White)
+            }
+        }
+        return
+    }
+
+    Surface(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize()) {
+            if (showCamera) {
+                MatchCamera(activity, frames, onStatus = { modelFailure = it }) { frame, activeGeneration ->
+                    observation = frame
+                    generation = activeGeneration
+                    if (frames.select(SystemClock.elapsedRealtimeNanos(), activeGeneration) != null) {
+                        lastFreshMs = SystemClock.elapsedRealtime()
+                    }
+                }
+            }
+            if (round && own != null && state != null) {
+                val authorityNow = client.authorityTime(now)
+                val lastFresh = lastFreshMs != Long.MIN_VALUE && now - lastFreshMs <= 700
+                val firingAllowed = foreground && client.connected && phase == RoomPhase.ROOM_PHASE_ACTIVE &&
+                    !state.hasPausedAtMs() && own.health > 0 && lastFresh && !menu && modelFailure == null
+                val opponent = state.playersList.singleOrNull { it.slot != own.slot && !it.departed }
+                val protected = opponent?.hasProtectedUntilMs() == true && opponent.protectedUntilMs > authorityNow
+                val shoot = {
+                    val latest = frames.select(SystemClock.elapsedRealtimeNanos(), generation)
+                    val candidate = if (latest != null && center != null && generation != null &&
+                        assessReticle(latest, center, SystemClock.elapsedRealtimeNanos(), checkNotNull(generation)) ==
+                        ReticleResult.VISIBLE_PERSON
+                    ) opponent else null
+                    client.shoot(candidate)
+                }
+                RoundHud(
+                    health = own.health,
+                    ammo = client.displayAmmo,
+                    eliminations = own.eliminations,
+                    seconds = ((state.endsAtMs - authorityNow + 999) / 1000).coerceAtLeast(0),
+                    status = when {
+                        client.disconnected -> client.status
+                        state.hasPausedAtMs() -> "Match paused while a player reconnects"
+                        phase == RoomPhase.ROOM_PHASE_COUNTDOWN -> "Starting in ${((state.startsAtMs - authorityNow + 999) / 1000).coerceAtLeast(0)}"
+                        own.health == 0 -> "Respawn in ${((own.respawnAtMs - authorityNow + 999) / 1000).coerceAtLeast(0)}"
+                        modelFailure != null -> modelFailure
+                        !lastFresh -> "Camera results are stale. Hold still or improve the lighting."
+                        evaluated == ReticleResult.AMBIGUOUS -> "Keep uninvolved people out of the play area."
+                        else -> null
+                    },
+                    reloading = own.hasReloadUntilMs() && own.reloadUntilMs > authorityNow,
+                    reticle = evaluated,
+                    protected = protected,
+                    firingAllowed = firingAllowed,
+                    hitEvent = if (client.damageEvent?.shooterSlot == own.slot) client.hitEventId else 0,
+                    mirrored = settings.mirrored,
+                    onFire = shoot,
+                    onReload = client::reload,
+                    onMenu = { menu = true },
+                )
+                if (menu) AlertDialog(
+                    onDismissRequest = { menu = false },
+                    title = { Text("Match menu") },
+                    text = { Text("Players in the room can keep playing.") },
+                    confirmButton = { TextButton(onClick = { menu = false }) { Text("Return to match") } },
+                    dismissButton = { TextButton(onClick = goHome) { Text("Leave room") } },
+                )
+            } else {
+                val calibrating = phase == RoomPhase.ROOM_PHASE_CALIBRATION && showCamera
+                if (calibrating) Canvas(Modifier.fillMaxSize()) {
+                    val span = 10.dp.toPx()
+                    val color = if (evaluated == ReticleResult.VISIBLE_PERSON) Color(0xff8affaf) else Color.White
+                    drawLine(color, center + Offset(-span, 0f), center + Offset(span, 0f), 2.dp.toPx())
+                    drawLine(color, center + Offset(0f, -span), center + Offset(0f, span), 2.dp.toPx())
+                }
+                Column(
+                    Modifier.align(if (calibrating) Alignment.CenterEnd else Alignment.Center)
+                        .safeDrawingPadding().widthIn(max = if (calibrating) 235.dp else 620.dp).fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
+                        .verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(onClick = goHome) { Text(if (client.welcome == null) "Back" else "Leave room") }
+                    if (client.status.isNotEmpty()) Text(client.status)
+                    if (client.welcome == null) {
+                        if (scanning && permission != CameraPermission.Granted) {
+                            CameraCheck(permission, requestCamera, openSettings)
+                        } else ConnectForm(client, online) {
+                            scanning = true
+                            if (permission == CameraPermission.Request || permission == CameraPermission.Retry) requestCamera()
+                        }
+                    } else if (state != null) {
+                        val owner = state.ownerSlot == own?.slot
+                        when (phase) {
+                            RoomPhase.ROOM_PHASE_LOBBY, RoomPhase.ROOM_PHASE_CALIBRATION -> {
+                                Text(if (phase == RoomPhase.ROOM_PHASE_LOBBY) "Lobby" else "Calibration",
+                                    style = MaterialTheme.typography.headlineSmall)
+                                Text("You are Player ${own?.slot ?: client.welcome?.slot}. ${state.playersCount}/2 players joined.")
+                                if (phase == RoomPhase.ROOM_PHASE_LOBBY) {
+                                    client.invitation?.let { InviteDisplay(it) }
+                                    client.welcome?.takeIf { it.hasRoomLocator() }?.let { Text("Room code ${it.roomLocator}") }
+                                    client.admission?.let { request ->
+                                        Text("Join request ${request.requestId}")
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = { client.approve(true) }) { Text("Admit") }
+                                            OutlinedButton(onClick = { client.approve(false) }) { Text("Deny") }
+                                        }
+                                    }
+                                    if (owner) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        for (minutes in listOf(3, 5, 10)) FilterChip(
+                                            selected = state.rules.durationMs == minutes * 60_000,
+                                            onClick = { client.configureDuration(minutes * 60_000) },
+                                            label = { Text("$minutes min") },
+                                        )
+                                    }
+                                }
+                                if (permission != CameraPermission.Granted) CameraCheck(permission, requestCamera, openSettings)
+                                else {
+                                    Text(modelFailure ?: if (current == null) "Waiting for a usable camera frame." else "Camera and local model ready.")
+                                    if (phase == RoomPhase.ROOM_PHASE_CALIBRATION) {
+                                        Text("Use a clear, private area with both players. Check that you can see the other player under the crosshair.")
+                                        Button(onClick = client::calibrate, enabled = evaluated == ReticleResult.VISIBLE_PERSON && own?.calibrated != true) {
+                                            Text(if (own?.calibrated == true) "Calibrated" else "Confirm calibration")
+                                        }
+                                    } else {
+                                        Button(onClick = { client.setReady(own?.ready != true) },
+                                            enabled = own?.ready == true || current != null && modelFailure == null) {
+                                            Text(if (own?.ready == true) "Cancel ready" else "Ready")
+                                        }
+                                        if (owner) Button(onClick = client::start,
+                                            enabled = state.playersCount == 2 && state.playersList.all { it.ready }) { Text("Start calibration") }
+                                    }
+                                }
+                            }
+                            RoomPhase.ROOM_PHASE_RESULTS -> {
+                                Text("Results", style = MaterialTheme.typography.headlineSmall)
+                                val winners = client.endReport?.winningSlotsList.orEmpty()
+                                if (winners.size == 1) Text("Player ${winners.first()} wins") else if (winners.size > 1) Text("Draw")
+                                for (entry in state.playersList.sortedByDescending { it.eliminations }) {
+                                    val accuracy = if (entry.acceptedShots == 0) 0 else entry.confirmedHits * 100 / entry.acceptedShots
+                                    Text("Player ${entry.slot} · ${entry.eliminations} eliminations · ${entry.deaths} deaths · $accuracy% accuracy")
+                                }
+                                if (owner) Button(onClick = client::rematch) { Text("Rematch") }
+                            }
+                            RoomPhase.ROOM_PHASE_ABORTED, RoomPhase.ROOM_PHASE_CLOSED -> Text("The room ended.")
+                            else -> Text("Waiting for the room…")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectForm(client: MatchController, online: Boolean, scan: () -> Unit) {
+    var host by rememberSaveable { mutableStateOf("") }
+    var port by rememberSaveable { mutableStateOf("8443") }
+    var code by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf("") }
+    val invite = remember(text) { LanInvitation.parse(text.trim()) }
+    Text(if (online) "Internet play" else "Local play", style = MaterialTheme.typography.headlineSmall)
+    if (online) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(host, { host = it }, label = { Text("Server hostname") }, singleLine = true, modifier = Modifier.weight(2f))
+            OutlinedTextField(port, { port = it }, label = { Text("Port") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(code, { code = it }, label = { Text("Room code") }, singleLine = true, modifier = Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = !client.connecting, onClick = { client.dedicated(host.trim(), port.toIntOrNull() ?: 0, null) }) { Text("Create") }
+            OutlinedButton(enabled = !client.connecting, onClick = { client.dedicated(host.trim(), port.toIntOrNull() ?: 0, code.trim()) }) { Text("Join") }
+        }
+    } else {
+        OutlinedTextField(text, { text = it }, label = { Text("Verified invitation") },
+            modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = !client.connecting, onClick = client::createLan) { Text("Create") }
+            OutlinedButton(enabled = invite != null && !client.connecting, onClick = { invite?.let(client::joinLan) }) { Text("Join") }
+            OutlinedButton(enabled = !client.connecting, onClick = scan) { Text("Scan QR") }
+            OutlinedButton(enabled = !client.connecting, onClick = client::browse) { Text("Find rooms") }
+        }
+        for (room in client.discoveries) {
+            Text("Nearby room on port ${room.port}. Ask the host for its verified invitation.")
+        }
+    }
+}
+
+@Composable
+private fun InviteDisplay(invite: LanInvitation) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true }) { Text("Share invitation") }
+    if (!open) return
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    AlertDialog(onDismissRequest = { open = false }, title = { Text("Room invitation") },
+        text = {
+            Column {
+                val qr = remember(invite) { LanQr.encode(invite).asImageBitmap() }
+                Image(qr, contentDescription = "Room invitation QR code", modifier = Modifier.size(180.dp))
+                Text("Scan the code on the other phone, or copy the verified invitation.")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                scope.launch { clipboard.setClipEntry(ClipEntry(android.content.ClipData.newPlainText("Room invitation", invite.encode()))) }
+                open = false
+            }) { Text("Copy invitation") }
+        },
+        dismissButton = { TextButton(onClick = { open = false }) { Text("Done") } },
+    )
+}
+
+@Composable
+private fun InviteScanner(activity: ComponentActivity, onInvite: (LanInvitation) -> Unit) {
+    val preview = remember { PreviewView(activity) }
+    val callback by rememberUpdatedState(onInvite)
+    var reported by remember { mutableStateOf(false) }
+    DisposableEffect(preview) {
+        val session = CameraSession(preview, activity, {}) { frame ->
+            val plane = frame.planes.first()
+            val invite = LanQr.decode(plane.buffer, frame.width, frame.height, plane.rowStride, plane.pixelStride)
+            if (invite != null) activity.mainExecutor.execute {
+                if (!reported) { reported = true; callback(invite) }
+            }
+        }
+        onDispose { reported = true; session.close() }
+    }
+    AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+}
+
+@Composable
+private fun MatchCamera(
+    activity: ComponentActivity,
+    frames: ObservationRing,
+    onStatus: (String?) -> Unit,
+    onFrame: (LocalObservation, Long?) -> Unit,
+) {
+    val preview = remember { PreviewView(activity) }
+    val frameCallback by rememberUpdatedState(onFrame)
+    val statusCallback by rememberUpdatedState(onStatus)
+    DisposableEffect(preview) {
+        var disposed = false
+        val worker = Executors.newSingleThreadExecutor()
+        val model = AtomicReference<YolactModel>()
+        lateinit var session: CameraSession
+        session = CameraSession(preview, activity, { status ->
+            if (status is CameraStatus.Failed) statusCallback(status.reason)
+        }) { frame ->
+            val result = model.get()?.observe(frame)
+            if (result != null && frames.record(result, session.previewGeneration)) {
+                activity.mainExecutor.execute {
+                    if (!disposed) frameCallback(result, session.previewGeneration)
+                }
+            }
+        }
+        worker.execute {
+            val result = runCatching { YolactModel.open(activity.assets) }
+            model.set(result.getOrNull())
+            activity.mainExecutor.execute {
+                if (!disposed && result.isFailure) statusCallback("The local camera model couldn't be verified.")
+            }
+        }
+        val sensors = activity.getSystemService(SensorManager::class.java)
+        val gyro = sensors?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+        val motion = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                if (event.values.take(3).sumOf { (it * it).toDouble() } > 6.25) {
+                    frames.markRapidMotion(SystemClock.elapsedRealtimeNanos())
+                }
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        if (gyro != null) sensors.registerListener(motion, gyro, SensorManager.SENSOR_DELAY_GAME)
+        onDispose {
+            disposed = true
+            sensors?.unregisterListener(motion)
+            frames.invalidate(SystemClock.elapsedRealtimeNanos())
+            session.close()
+            worker.execute { model.getAndSet(null)?.close() }
+            worker.shutdown()
+        }
+    }
+    AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+}
+
+@Composable
+private fun RoundHud(
+    health: Int,
+    ammo: Int,
+    eliminations: Int,
+    seconds: Long,
+    status: String?,
+    reloading: Boolean,
+    reticle: ReticleResult,
+    protected: Boolean,
+    firingAllowed: Boolean,
+    hitEvent: Long,
+    mirrored: Boolean,
+    onFire: () -> Unit,
+    onReload: () -> Unit,
+    onMenu: () -> Unit,
+) {
+    var held by remember { mutableStateOf(false) }
+    var confirmed by remember { mutableStateOf(false) }
+    val fire by rememberUpdatedState(onFire)
+    LaunchedEffect(held, firingAllowed) {
+        if (!firingAllowed) held = false
+        while (held && firingAllowed) {
+            fire()
+            delay(200)
+        }
+    }
+    LaunchedEffect(hitEvent) {
+        if (hitEvent > 0) {
+            confirmed = true
+            delay(180)
+            confirmed = false
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize()) {
+            val color = when {
+                reticle == ReticleResult.VISIBLE_PERSON && protected -> Color.Yellow
+                reticle == ReticleResult.VISIBLE_PERSON -> Color(0xff8affaf)
+                else -> Color.White
+            }
+            val width = 2.dp.toPx()
+            val span = 12.dp.toPx()
+            drawLine(color, center.copy(x = center.x - span), center.copy(x = center.x + span), width)
+            drawLine(color, center.copy(y = center.y - span), center.copy(y = center.y + span), width)
+            if (confirmed) {
+                drawLine(Color(0xff8affaf), center - Offset(span, span), center + Offset(span, span), width)
+                drawLine(Color(0xff8affaf), center + Offset(-span, span), center + Offset(span, -span), width)
+            }
+        }
+        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
+            HudText("$health health", Modifier.align(Alignment.TopStart))
+            HudText("%d:%02d".format(seconds / 60, seconds % 60), Modifier.align(Alignment.TopCenter))
+            Row(Modifier.align(Alignment.TopEnd), verticalAlignment = Alignment.CenterVertically) {
+                HudText("$eliminations eliminations")
+                TextButton(onClick = onMenu) { HudText("Menu") }
+            }
+            status?.let { HudText(it, Modifier.align(Alignment.Center).offset(y = 40.dp)) }
+            HudText(if (reloading) "Reloading" else "$ammo rounds",
+                Modifier.align(if (mirrored) Alignment.BottomEnd else Alignment.BottomStart))
+            Row(Modifier.align(if (mirrored) Alignment.BottomStart else Alignment.BottomEnd), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = onReload, enabled = firingAllowed && !reloading) { HudText("Reload") }
+                Box(
+                    Modifier.size(76.dp).background(if (held) Color(0xffb03d32) else Color(0xcc642f2a))
+                        .semantics {
+                            role = Role.Button
+                            if (firingAllowed) onClick { fire(); true }
+                        }
+                        .pointerInput(firingAllowed) {
+                            if (firingAllowed) detectTapGestures(onPress = {
+                                held = true
+                                try { tryAwaitRelease() } finally { held = false }
+                            })
+                        },
+                    contentAlignment = Alignment.Center,
+                ) { Text("Fire", color = Color.White) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HudText(text: String, modifier: Modifier = Modifier) {
+    Text(text, color = Color.White, modifier = modifier.background(Color.Black.copy(alpha = 0.75f)).padding(7.dp))
+}

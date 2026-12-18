@@ -1,0 +1,447 @@
+package dev.cameramatch.app
+
+import android.content.Context
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.google.protobuf.ByteString
+import dev.cameramatch.core.Hosting
+import dev.cameramatch.lan.LanDiscoveredRoom
+import dev.cameramatch.lan.LanDiscovery
+import dev.cameramatch.lan.LanIdentity
+import dev.cameramatch.lan.LanInvitation
+import dev.cameramatch.lan.LanNetworks
+import dev.cameramatch.protocol.*
+import dev.cameramatch.transport.LocalRoomLink
+import dev.cameramatch.transport.RoomHub
+import dev.cameramatch.transport.RoomLink
+import dev.cameramatch.transport.RoomTls
+import dev.cameramatch.transport.TlsRoomLink
+import dev.cameramatch.transport.TlsRoomListener
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal class MatchController(private val context: Context) : AutoCloseable {
+    private val executor = Executors.newSingleThreadExecutor()
+    private val closed = AtomicBoolean()
+    private val networks = LanNetworks(context)
+    private var link: RoomLink? = null
+    private var hosting: Embedded? = null
+    private var remote: Remote? = null
+    private var discovery: AutoCloseable? = null
+    private var active = true
+    private var generation = 0L
+    private var nextSequence = 0L
+    private var probe = 0L
+    private var offsetMs = 0L
+    private var bestRttMs = Long.MAX_VALUE
+    private var reconnectDeadline = 0L
+    private var reconnectAt = 0L
+    private var lastProbeAt = Long.MIN_VALUE
+    private var pending: Map<Long, Long> = emptyMap()
+    private var acknowledged: Map<Long, Long> = emptyMap()
+    private var resetSequenceOnSnapshot = false
+
+    var welcome: Welcome? by mutableStateOf(null)
+        private set
+    var snapshot: Snapshot? by mutableStateOf(null)
+        private set
+    var status by mutableStateOf("")
+        private set
+    var connecting by mutableStateOf(false)
+        private set
+    var disconnected by mutableStateOf(false)
+        private set
+    var invitation: LanInvitation? by mutableStateOf(null)
+        private set
+    var discoveries: List<LanDiscoveredRoom> by mutableStateOf(emptyList())
+        private set
+    var admission: AdmissionRequested? by mutableStateOf(null)
+        private set
+    var attemptedShot by mutableStateOf(0L)
+        private set
+    var damageEvent: Damage? by mutableStateOf(null)
+        private set
+    var hitEventId by mutableStateOf(0L)
+        private set
+    var aborted by mutableStateOf<Aborted?>(null)
+        private set
+    var endReport by mutableStateOf<MatchEnd?>(null)
+        private set
+
+    val player: PlayerState? get() = snapshot?.playersList?.firstOrNull { it.slot == welcome?.slot }
+    val displayAmmo: Int get() = ((player?.ammo ?: 0) - pending.size).coerceAtLeast(0)
+    val connected: Boolean get() = link != null && !disconnected && active
+
+    private class Embedded(
+        val hub: RoomHub,
+        val local: LocalRoomLink,
+        val listener: TlsRoomListener,
+        val address: InetAddress,
+        val network: android.net.Network,
+        val fingerprint: String,
+    ) : AutoCloseable {
+        var registration: AutoCloseable? = null
+        var lossWatcher: AutoCloseable? = null
+        override fun close() {
+            lossWatcher?.close()
+            registration?.close()
+            local.close()
+            listener.close()
+            hub.close()
+        }
+    }
+
+    private data class Remote(val host: String, val port: Int, val invite: LanInvitation? = null)
+
+    fun browse() {
+        if (discovery != null || welcome != null) return
+        val wifi = networks.select()
+        if (wifi == null) {
+            status = "Connect to shared Wi-Fi or a hotspot to look for rooms."
+            return
+        }
+        discovery = LanDiscovery(context).discover(wifi, { discoveries = it }, { status = it })
+    }
+
+    fun createLan() {
+        if (connecting || link != null) return
+        connecting = true
+        status = "Opening a local room…"
+        val handle = ++generation
+        executor.execute {
+            val result = runCatching {
+                val network = networks.select() ?: error("Connect to Wi-Fi or a hotspot first.")
+                val address = networks.listenerAddress(network) ?: error("This network has no usable local address.")
+                val identity = LanIdentity.create()
+                val hub = RoomHub(Hosting.LAN)
+                try {
+                    val listener = TlsRoomListener(hub, identity.context, InetSocketAddress(address, 0), 8)
+                    val local = LocalRoomLink(hub) { receiveOnMain(handle, it) }
+                    Embedded(hub, local, listener, address, network, identity.fingerprint)
+                } catch (failure: Exception) {
+                    hub.close()
+                    throw failure
+                }
+            }
+            main(handle, discard = { result.getOrNull()?.close() }) {
+                result.onSuccess {
+                    hosting = it
+                    stopDiscovery()
+                    it.lossWatcher = networks.observeLoss(it.network) { disconnectHost("The host lost its Wi-Fi connection.") }
+                    openLink(it.local, envelope().setCreateRoom(CreateRoom.getDefaultInstance()).build())
+                }.onFailure {
+                    status = it.message ?: "Couldn't open the local room."
+                    connecting = false
+                }
+            }
+        }
+    }
+
+    fun joinLan(invite: LanInvitation) {
+        if (invite.expiresAtEpochSeconds <= System.currentTimeMillis() / 1000) {
+            status = "That invitation has expired. Ask the host for a new one."
+            return
+        }
+        connect(
+            Remote(invite.host, invite.port, invite),
+            envelope().setJoin(Join.newBuilder().setRoomId(invite.roomId).setInvitation(ByteString.copyFromUtf8(invite.token))).build(),
+        )
+    }
+
+    fun dedicated(host: String, port: Int, code: String?) {
+        if (host.isBlank() || port !in 1..65535 || (code != null && !code.matches(Regex("[0-9]{6}")))) {
+            status = "Enter a server hostname, a valid port, and a six-digit code when joining."
+            return
+        }
+        val request = if (code == null) envelope().setCreateRoom(CreateRoom.getDefaultInstance())
+        else envelope().setJoin(Join.newBuilder().setRoomLocator(code))
+        connect(Remote(host, port), request.build())
+    }
+
+    private fun connect(endpoint: Remote, first: ClientEnvelope, reconnect: Boolean = false) {
+        if (connecting || link != null || closed.get()) return
+        if (!reconnect) {
+            status = "Connecting…"
+            remote = endpoint
+        }
+        connecting = true
+        val handle = ++generation
+        executor.execute {
+            val result = runCatching {
+                val invite = endpoint.invite
+                val raw = if (invite == null) {
+                    Socket().apply { connect(InetSocketAddress(endpoint.host, endpoint.port), 4_000) }
+                } else {
+                    val address = InetAddress.getByName(invite.host)
+                    val wifi = networks.select(address) ?: error("No Wi-Fi route to the host.")
+                    networks.connect(wifi, invite.host, invite.port)
+                }
+                if (invite == null) {
+                    TlsRoomLink.connect(raw, endpoint.host,
+                        onMessage = { receiveOnMain(handle, it) }, onLost = { lost(handle) })
+                } else {
+                    TlsRoomLink.connect(raw, endpoint.host, RoomTls.forPinnedLanHost(invite.certificatePin),
+                        verifyHostname = false, onMessage = { receiveOnMain(handle, it) }, onLost = { lost(handle) })
+                }
+            }
+            main(handle, discard = { result.getOrNull()?.close() }) {
+                result.onSuccess {
+                    stopDiscovery()
+                    openLink(it, first)
+                }.onFailure {
+                    status = if (endpoint.invite != null) {
+                        if (it is javax.net.ssl.SSLException) "Host verification failed. Check the invitation with the host."
+                        else "Can't reach the host on Wi-Fi. Check the address or try a shared hotspot."
+                    } else "Couldn't connect to the server. Check the address and certificate."
+                    connecting = false
+                    if (reconnect) reconnectAt = SystemClock.elapsedRealtime() + 500
+                }
+            }
+        }
+    }
+
+    private fun openLink(connection: RoomLink, first: ClientEnvelope) {
+        link = connection
+        connection.send(envelope().setHello(Hello.newBuilder().setBuild(1)).build())
+        connection.send(first)
+        lastProbeAt = Long.MIN_VALUE
+        heartbeat()
+    }
+
+    private fun receiveOnMain(handle: Long, message: ServerEnvelope) = main(handle) {
+        if (!ProtocolVersion.accepts(message.major)) {
+            status = "The host uses an incompatible version."
+            disconnectHost(status)
+            return@main
+        }
+        when (message.bodyCase) {
+            ServerEnvelope.BodyCase.WELCOME -> {
+                resetSequenceOnSnapshot = true
+                welcome = message.welcome
+                disconnected = false
+                connecting = false
+                reconnectDeadline = 0
+                status = ""
+                pending = emptyMap()
+                acknowledged = emptyMap()
+                hosting?.let { host ->
+                    host.local.invitation(host.hub)?.let { details ->
+                        invitation = LanInvitation(
+                            checkNotNull(host.address.hostAddress).substringBefore('%'), host.listener.localPort, details.id,
+                            details.invitation, host.fingerprint, details.expiresAtEpochSeconds,
+                        )
+                        host.registration = LanDiscovery(context).advertise(host.network, details.id,
+                            host.listener.localPort, ProtocolVersion.MAJOR) {
+                            status = "Room discovery is unavailable. Share the invitation directly."
+                        }
+                    }
+                }
+            }
+            ServerEnvelope.BodyCase.SNAPSHOT -> {
+                val fresh = message.snapshot
+                val previous = snapshot
+                if (previous != null && fresh.revision < previous.revision) return@main
+                if (previous?.matchId != fresh.matchId || resetSequenceOnSnapshot) {
+                    resetSequenceOnSnapshot = false
+                    nextSequence = fresh.lastProcessedSequence
+                    pending = emptyMap()
+                    acknowledged = emptyMap()
+                    if (previous?.matchId != fresh.matchId) {
+                        endReport = null
+                        aborted = null
+                    }
+                } else {
+                    nextSequence = maxOf(nextSequence, fresh.lastProcessedSequence)
+                    pending = pending.filterKeys { it > fresh.lastProcessedSequence && (acknowledged[it] ?: Long.MAX_VALUE) > fresh.revision }
+                    acknowledged = acknowledged.filterKeys { it in pending }
+                }
+                snapshot = fresh
+            }
+            ServerEnvelope.BodyCase.COMMAND_RESULT -> {
+                val ack = message.commandResult
+                if (!ack.accepted || (snapshot?.revision ?: 0) >= ack.revision) pending = pending - ack.sequence
+                else if (ack.sequence in pending) acknowledged = acknowledged + (ack.sequence to ack.revision)
+                if (ack.reason == RejectionReason.REJECTION_REASON_OUT_OF_ORDER) {
+                    link?.send(envelope().setRequestSnapshot(RequestSnapshot.getDefaultInstance()).build())
+                }
+            }
+            ServerEnvelope.BodyCase.EVENT -> {
+                val event = message.event
+                if (event.hasDamage() && event.eventId > hitEventId) {
+                    damageEvent = event.damage
+                    hitEventId = event.eventId
+                }
+            }
+            ServerEnvelope.BodyCase.PONG -> {
+                val pong = message.pong
+                val arrival = SystemClock.elapsedRealtime()
+                val rtt = (arrival - pong.localSentAtMs - (pong.serverSentAtMs - pong.serverReceivedAtMs)).coerceAtLeast(0)
+                if (rtt <= bestRttMs * 1.5 || bestRttMs == Long.MAX_VALUE) {
+                    val estimate = ((pong.serverReceivedAtMs - pong.localSentAtMs) + (pong.serverSentAtMs - arrival)) / 2
+                    offsetMs = if (bestRttMs == Long.MAX_VALUE) estimate else (offsetMs * 3 + estimate) / 4
+                    bestRttMs = minOf(bestRttMs, rtt)
+                }
+            }
+            ServerEnvelope.BodyCase.ADMISSION_PENDING -> status = "Waiting for the room owner."
+            ServerEnvelope.BodyCase.ADMISSION_REQUESTED -> admission = message.admissionRequested
+            ServerEnvelope.BodyCase.MATCH_END -> endReport = message.matchEnd
+            ServerEnvelope.BodyCase.ABORTED -> aborted = message.aborted
+            ServerEnvelope.BodyCase.ERROR -> {
+                val reason = message.error.reason
+                status = when (reason) {
+                    RejectionReason.REJECTION_REASON_ADMISSION_DENIED -> "The invitation was denied or has expired."
+                    RejectionReason.REJECTION_REASON_ROOM_NOT_FOUND -> "Room not found."
+                    RejectionReason.REJECTION_REASON_ROOM_FULL -> "The room is full or the match has started."
+                    RejectionReason.REJECTION_REASON_UNAUTHENTICATED -> "Room recovery is no longer available."
+                    else -> "The host rejected the request."
+                }
+                if (welcome == null || disconnected) {
+                    link?.close()
+                    link = null
+                    connecting = false
+                    reconnectDeadline = 0
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    fun setReady(ready: Boolean) = control { state ->
+        setReady(Ready.newBuilder().setRosterRevision(state.rosterRevision).setCameraReady(ready).setModelReady(ready))
+    }
+
+    fun configureDuration(milliseconds: Int) = control { state ->
+        setConfigureRoom(ConfigureRoom.newBuilder().setRosterRevision(state.rosterRevision)
+            .setRules(state.rules.toBuilder().setDurationMs(milliseconds)))
+    }
+
+    fun start() = control { state ->
+        setStartCalibration(StartCalibration.newBuilder().setRosterRevision(state.rosterRevision))
+    }
+
+    fun calibrate() = control { state ->
+        setCalibrationStatus(CalibrationStatus.newBuilder().setRosterRevision(state.rosterRevision)
+            .setStage(state.calibrationStage).setResult(CalibrationResult.CALIBRATION_RESULT_READY))
+    }
+
+    fun rematch() = control { state -> setRematch(Rematch.newBuilder().setPreviousMatchId(state.matchId)) }
+
+    fun approve(approved: Boolean) {
+        val request = admission ?: return
+        link?.send(envelope().setApproveJoin(ApproveJoin.newBuilder().setRequestId(request.requestId).setApproved(approved)).build())
+        admission = null
+    }
+
+    fun shoot(target: PlayerState?) {
+        val own = player ?: return
+        val state = snapshot ?: return
+        if (!canFire(state, own)) return
+        val seq = ++nextSequence
+        val shot = Shot.newBuilder().setMatchId(state.matchId).setSequence(seq).setShooterLifeId(own.lifeId)
+            .setLocalShotTimeMs(SystemClock.elapsedRealtime())
+        if (target != null) shot.setTargetSlot(target.slot).setTargetLifeId(target.lifeId)
+        if (link?.send(envelope().setShot(shot).build()) == true) {
+            pending = pending + (seq to SystemClock.elapsedRealtime())
+            attemptedShot++
+        }
+    }
+
+    fun reload() {
+        val own = player ?: return
+        val state = snapshot ?: return
+        if (connected && state.phase == RoomPhase.ROOM_PHASE_ACTIVE && own.health > 0) {
+            link?.send(envelope().setReload(Reload.newBuilder().setMatchId(state.matchId)
+                .setSequence(++nextSequence).setShooterLifeId(own.lifeId)).build())
+        }
+    }
+
+    private fun control(build: ClientEnvelope.Builder.(Snapshot) -> ClientEnvelope.Builder) {
+        val state = snapshot ?: return
+        if (connected) link?.send(envelope().setControlSequence(++nextSequence).setControlMatchId(state.matchId).build(state).build())
+    }
+
+    fun authorityTime(now: Long = SystemClock.elapsedRealtime()): Long =
+        if (snapshot?.hasPausedAtMs() == true) snapshot?.pausedAtMs ?: now + offsetMs else now + offsetMs
+
+    private fun canFire(state: Snapshot, own: PlayerState) = connected &&
+        state.phase == RoomPhase.ROOM_PHASE_ACTIVE && !state.hasPausedAtMs() && own.health > 0 &&
+        displayAmmo > 0 && (!own.hasReloadUntilMs() || own.reloadUntilMs <= authorityTime()) &&
+        (pending.values.maxOrNull()?.let { SystemClock.elapsedRealtime() - it >= 190 } ?: true)
+
+    fun heartbeat() {
+        val now = SystemClock.elapsedRealtime()
+        if (link != null && (lastProbeAt == Long.MIN_VALUE || now - lastProbeAt >= 2_000)) {
+            link?.send(envelope().setPing(Ping.newBuilder().setNonce(++probe).setLocalSentAtMs(now)).build())
+            lastProbeAt = now
+            if (pending.values.any { now - it >= 2_000 }) {
+                link?.send(envelope().setRequestSnapshot(RequestSnapshot.getDefaultInstance()).build())
+            }
+        }
+        if (reconnectDeadline > now && now >= reconnectAt && link == null && active) {
+            val endpoint = remote ?: return
+            val credentials = welcome ?: return
+            connect(endpoint, envelope().setResume(Resume.newBuilder().setRoomId(credentials.roomId)
+                .setReconnectToken(credentials.reconnectToken).setLastEventSeen(snapshot?.lastEvent ?: 0)).build(), true)
+        } else if (reconnectDeadline != 0L && now >= reconnectDeadline && disconnected && !connecting) {
+            status = "Couldn't rejoin the room."
+            reconnectDeadline = 0
+        }
+    }
+
+    fun foreground(on: Boolean) {
+        active = on
+        val host = hosting
+        if (host != null) {
+            if (on) host.hub.resumeLanHost() else host.hub.suspendLanHost()
+        } else if (!on && welcome != null && link != null) {
+            lost(generation, locally = true)
+        }
+    }
+
+    private fun lost(handle: Long, locally: Boolean = false) = main(handle) {
+        if (locally) link?.close()
+        link = null
+        connecting = false
+        disconnected = true
+        pending = emptyMap()
+        status = "Connection lost. Trying to rejoin…"
+        if (welcome != null && remote != null && reconnectDeadline == 0L) {
+            reconnectDeadline = SystemClock.elapsedRealtime() + 10_000
+            reconnectAt = SystemClock.elapsedRealtime()
+        }
+    }
+
+    private fun disconnectHost(message: String) {
+        status = message
+        disconnected = true
+        val host = hosting
+        hosting = null
+        val old = link
+        link = null
+        executor.execute { old?.close(); host?.close() }
+    }
+
+    private fun envelope() = ClientEnvelope.newBuilder().setMajor(ProtocolVersion.MAJOR).setMinor(ProtocolVersion.MINOR)
+    private fun stopDiscovery() { discovery?.close(); discovery = null }
+
+    private fun main(handle: Long, discard: () -> Unit = {}, action: () -> Unit) {
+        context.mainExecutor.execute {
+            if (closed.get() || handle != generation) discard() else action()
+        }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        stopDiscovery()
+        val current = link
+        val host = hosting
+        current?.send(envelope().setLeave(Leave.getDefaultInstance()).build())
+        executor.execute { current?.close(); host?.close() }
+        executor.shutdown()
+    }
+}
