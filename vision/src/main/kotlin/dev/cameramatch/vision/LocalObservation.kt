@@ -1,0 +1,199 @@
+package dev.cameramatch.vision
+
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.hypot
+
+data class Point(val x: Double, val y: Double)
+
+data class PixelTransform(
+    val xx: Double, val xy: Double, val offsetX: Double,
+    val yx: Double, val yy: Double, val offsetY: Double,
+) {
+    private val determinant: Double get() = xx * yy - xy * yx
+
+    internal fun isInvertible(): Boolean = determinant.isFinite() &&
+        kotlin.math.abs(determinant) >= 1e-10 && offsetX.isFinite() && offsetY.isFinite()
+
+    fun map(point: Point) = Point(
+        xx * point.x + xy * point.y + offsetX,
+        yx * point.x + yy * point.y + offsetY,
+    )
+
+    fun then(next: PixelTransform) = PixelTransform(
+        next.xx * xx + next.xy * yx,
+        next.xx * xy + next.xy * yy,
+        next.xx * offsetX + next.xy * offsetY + next.offsetX,
+        next.yx * xx + next.yy * yx,
+        next.yx * xy + next.yy * yy,
+        next.yx * offsetX + next.yy * offsetY + next.offsetY,
+    )
+
+    fun inverse(): PixelTransform? {
+        if (!isInvertible()) return null
+        val determinant = determinant
+        return PixelTransform(
+            yy / determinant, -xy / determinant, (xy * offsetY - yy * offsetX) / determinant,
+            -yx / determinant, xx / determinant, (yx * offsetX - xx * offsetY) / determinant,
+        )
+    }
+}
+
+class PersonMask(
+    val width: Int,
+    val height: Int,
+    cells: BooleanArray,
+    val confidence: Float,
+) {
+    init {
+        require(width > 0 && height > 0 && cells.size.toLong() == width.toLong() * height)
+    }
+
+    private val pixels = cells.copyOf()
+
+    fun contains(x: Int, y: Int): Boolean =
+        x in 0 until width && y in 0 until height && pixels[y * width + x]
+
+    fun contains(point: Point): Boolean = point.x.isFinite() && point.y.isFinite() &&
+        contains(floor(point.x).toInt(), floor(point.y).toInt())
+
+    fun boundaries(draw: (Int, Int) -> Unit) {
+        for (y in 0 until height) for (x in 0 until width) {
+            if (contains(x, y) && (!contains(x - 1, y) || !contains(x + 1, y) ||
+                    !contains(x, y - 1) || !contains(x, y + 1))) draw(x, y)
+        }
+    }
+}
+
+class LocalObservation(
+    val frameId: Long,
+    val sceneTimeNanos: Long,
+    val completedAtNanos: Long,
+    val inferenceNanos: Long,
+    val transformGeneration: Long,
+    val previewWidth: Int,
+    val previewHeight: Int,
+    val cropDescription: String,
+    val previewToMask: PixelTransform,
+    masks: List<PersonMask>,
+    val crowded: Boolean = false,
+) {
+    val masks = masks.toList()
+
+    internal fun hasValidTimes(): Boolean = sceneTimeNanos >= 0 &&
+        completedAtNanos >= sceneTimeNanos && inferenceNanos in 0..(completedAtNanos - sceneTimeNanos)
+
+    internal fun isFreshAt(nowNanos: Long, maxAgeNanos: Long): Boolean = hasValidTimes() &&
+        nowNanos >= completedAtNanos && nowNanos - sceneTimeNanos <= maxAgeNanos
+
+    internal fun inPreview(at: Point): Boolean = at.x in 0.0..<previewWidth.toDouble() &&
+        at.y in 0.0..<previewHeight.toDouble()
+}
+
+enum class ReticleResult { VISIBLE_PERSON, NO_TARGET, AMBIGUOUS, STALE }
+
+/** A bounded, scene-time ordered history shared by the frame worker and shot input. */
+class ObservationRing(private val capacity: Int = 4) {
+    init { require(capacity in 1..32) }
+
+    private val observations = ArrayList<LocalObservation>(capacity)
+    private var generation: Long? = null
+    private var invalidatedThroughNanos = -1L
+    private var settledAtNanos = 0L
+
+    @Synchronized
+    fun record(observation: LocalObservation, currentGeneration: Long?): Boolean {
+        if (currentGeneration == null || observation.transformGeneration != currentGeneration ||
+            !observation.hasValidTimes() || observation.sceneTimeNanos <= invalidatedThroughNanos ||
+            observation.sceneTimeNanos < settledAtNanos
+        ) return false
+
+        if (generation?.let { currentGeneration < it } == true) return false
+        if (generation != currentGeneration) {
+            observations.clear()
+            generation = currentGeneration
+        }
+        if (observations.any { it.frameId == observation.frameId }) return false
+        val after = observations.indexOfFirst {
+            it.sceneTimeNanos > observation.sceneTimeNanos ||
+                (it.sceneTimeNanos == observation.sceneTimeNanos && it.frameId > observation.frameId)
+        }
+        val index = if (after < 0) observations.size else after
+        if (observations.size == capacity) {
+            if (index == 0) return false
+            observations.removeAt(0)
+            observations.add(index - 1, observation)
+        } else {
+            observations.add(index, observation)
+        }
+        return true
+    }
+
+    /**
+     * Estimates a match to the displayed scene by rejecting frames captured
+     * after its estimated scene time, even when inference already completed.
+     */
+    @Synchronized
+    fun select(
+        nowNanos: Long,
+        currentGeneration: Long?,
+        displayedSceneTimeNanos: Long = nowNanos,
+        maxAgeNanos: Long = 100_000_000L,
+    ): LocalObservation? {
+        if (currentGeneration == null || generation != currentGeneration || nowNanos < settledAtNanos) return null
+        return observations.lastOrNull {
+            it.sceneTimeNanos >= settledAtNanos && it.sceneTimeNanos <= displayedSceneTimeNanos &&
+                it.isFreshAt(nowNanos, maxAgeNanos)
+        }
+    }
+
+    /** Also excludes in-flight observations captured before disposal or pause. */
+    @Synchronized
+    fun invalidate(atNanos: Long) {
+        require(atNanos >= 0)
+        invalidatedThroughNanos = maxOf(invalidatedThroughNanos, atNanos)
+        observations.clear()
+        generation = null
+    }
+
+    /** The motion source decides when a pan is rapid. Require a new post-settle scene. */
+    @Synchronized
+    fun markRapidMotion(atNanos: Long, settleNanos: Long = 150_000_000L) {
+        require(atNanos >= 0 && settleNanos in 0..(Long.MAX_VALUE - atNanos))
+        settledAtNanos = maxOf(settledAtNanos, atNanos + settleNanos)
+    }
+}
+
+fun assessReticle(
+    observation: LocalObservation?,
+    at: Point,
+    nowNanos: Long,
+    currentGeneration: Long,
+    maxAgeNanos: Long = 100_000_000L,
+): ReticleResult {
+    if (observation == null || observation.transformGeneration != currentGeneration ||
+        !observation.isFreshAt(nowNanos, maxAgeNanos)
+    ) return ReticleResult.STALE
+    if (!observation.inPreview(at)) return ReticleResult.NO_TARGET
+    val transform = observation.previewToMask
+    if (!transform.isInvertible()) return ReticleResult.NO_TARGET
+    if (observation.crowded || observation.masks.size > 1) return ReticleResult.AMBIGUOUS
+    val mask = observation.masks.singleOrNull() ?: return ReticleResult.NO_TARGET
+    val center = transform.map(at)
+    if (!mask.contains(center)) return ReticleResult.NO_TARGET
+
+    val radius = minOf(observation.previewWidth, observation.previewHeight) * 0.005
+    val radiusInMask = radius * maxOf(
+        hypot(transform.xx, transform.yx), hypot(transform.xy, transform.yy),
+    )
+    val samples = ceil(radiusInMask).toInt().coerceIn(1, 8)
+    var inside = 0
+    var total = 0
+    for (y in -samples..samples) for (x in -samples..samples) {
+        if (x * x + y * y > samples * samples) continue
+        total++
+        val point = Point(at.x + x * radius / samples, at.y + y * radius / samples)
+        if (observation.inPreview(point) && mask.contains(transform.map(point))) inside++
+    }
+    return if (inside * 100 >= total * 60) ReticleResult.VISIBLE_PERSON else ReticleResult.NO_TARGET
+}

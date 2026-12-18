@@ -1,0 +1,134 @@
+package dev.cameramatch.vision
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ObservationReplayTest {
+    private val identity = PixelTransform(1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+
+    @Test
+    fun choosesLatestCompletedSceneAtOrBeforeTheDisplayEstimate() {
+        val ring = ObservationRing(capacity = 2)
+        val first = snapshot(1, 10, 20)
+        val second = snapshot(2, 30, 50)
+        val third = snapshot(3, 60, 80)
+        assertTrue(ring.record(second, 1))
+        assertTrue(ring.record(first, 1))
+        assertSame(first, ring.select(ms(40), 1))
+        assertTrue(ring.record(third, 1))
+        assertFalse(ring.record(first, 1))
+        assertFalse(ring.record(third, 1))
+        assertNull(ring.select(ms(90), 1, displayedSceneTimeNanos = ms(29)))
+        assertSame(second, ring.select(ms(90), 1, displayedSceneTimeNanos = ms(59)))
+        assertSame(third, ring.select(ms(90), 1))
+        assertSame(third, ring.select(ms(160), 1))
+        assertNull(ring.select(ms(161), 1))
+    }
+
+    @Test
+    fun rejectsEarlierGenerationsAndInFlightScenesAfterInvalidation() {
+        val ring = ObservationRing()
+        val before = snapshot(1, 10, 20)
+        val after = snapshot(2, 30, 40, generation = 2)
+        assertTrue(ring.record(before, 1))
+        assertNull(ring.select(ms(30), null))
+        assertTrue(ring.record(after, 2))
+        assertFalse(ring.record(before, 2))
+        assertFalse(ring.record(before, 1))
+        assertNull(ring.select(ms(50), 1))
+        ring.invalidate(ms(60))
+        assertNull(ring.select(ms(70), 2))
+        assertFalse(ring.record(snapshot(3, 59, 70, generation = 2), 2))
+        assertFalse(ring.record(snapshot(4, 60, 72, generation = 2), 2))
+        val fresh = snapshot(5, 61, 73, generation = 2)
+        assertTrue(ring.record(fresh, 2))
+        assertSame(fresh, ring.select(ms(74), 2))
+    }
+
+    @Test
+    fun aRapidPanRequiresANewSceneAfterTheSettleWindow() {
+        val ring = ObservationRing()
+        assertTrue(ring.record(snapshot(1, 10, 20), 1))
+        ring.markRapidMotion(ms(24), ms(40))
+        assertNull(ring.select(ms(25), 1))
+        assertFalse(ring.record(snapshot(2, 23, 28), 1))
+        assertFalse(ring.record(snapshot(3, 44, 61), 1))
+        ring.markRapidMotion(ms(50), ms(40))
+        assertNull(ring.select(ms(95), 1))
+        assertFalse(ring.record(snapshot(4, 89, 96), 1))
+        val stable = snapshot(5, 90, 99)
+        assertTrue(ring.record(stable, 1))
+        assertNull(ring.select(ms(98), 1))
+        assertSame(stable, ring.select(ms(99), 1))
+    }
+
+    @Test
+    fun movingFromAClearMaskToOcclusionAndOverlapNeverReusesAnOlderHit() {
+        val ring = ObservationRing()
+        val visible = mask(100) { x, y -> x in 40..60 && y in 40..60 }
+        val occluded = mask(100) { x, y -> x in 53..60 && y in 40..60 }
+        val center = Point(50.0, 50.0)
+        assertTrue(ring.record(snapshot(1, 10, 20, masks = listOf(visible)), 1))
+        assertEquals(ReticleResult.VISIBLE_PERSON, assessReticle(ring.select(ms(20), 1), center, ms(20), 1))
+        assertTrue(ring.record(snapshot(2, 30, 40, masks = listOf(occluded)), 1))
+        assertEquals(ReticleResult.NO_TARGET, assessReticle(ring.select(ms(40), 1), center, ms(40), 1))
+        assertTrue(ring.record(snapshot(3, 50, 60, masks = listOf(visible, visible)), 1))
+        assertEquals(ReticleResult.AMBIGUOUS, assessReticle(ring.select(ms(60), 1), center, ms(60), 1))
+        assertTrue(ring.record(snapshot(4, 70, 80), 1))
+        assertEquals(ReticleResult.NO_TARGET, assessReticle(ring.select(ms(80), 1), center, ms(80), 1))
+    }
+
+    @Test
+    fun bothLandscapeRotationsMapViewportThroughTheCroppedMask() {
+        val reticle = Point(400.0, 300.0)
+        val clockwise = PixelTransform(0.0, 0.1, 8.0, -0.1, 0.0, 93.0)
+        val counterclockwise = PixelTransform(0.0, -0.1, 90.0, 0.1, 0.0, 7.0)
+        val firstMask = mask(100) { x, y -> x in 36..40 && y in 51..55 }
+        val secondMask = mask(100) { x, y -> x in 58..62 && y in 45..49 }
+        val first = snapshot(1, 0, 10, transform = clockwise, masks = listOf(firstMask), width = 800, height = 600)
+        val second = snapshot(2, 10, 20, generation = 2, transform = counterclockwise,
+            masks = listOf(secondMask), width = 800, height = 600)
+        assertEquals(ReticleResult.VISIBLE_PERSON, assessReticle(first, reticle, ms(10), 1))
+        assertEquals(ReticleResult.VISIBLE_PERSON, assessReticle(second, reticle, ms(20), 2))
+        assertEquals(ReticleResult.NO_TARGET, assessReticle(second, Point(800.0, 300.0), ms(20), 2))
+        assertEquals(ReticleResult.NO_TARGET, assessReticle(second, Point(200.0, 100.0), ms(20), 2))
+        assertEquals(ReticleResult.STALE, assessReticle(first, reticle, ms(20), 2))
+    }
+
+    @Test
+    fun rejectsInvalidTimestampsTransformsAndThinMaskEdges() {
+        val ring = ObservationRing()
+        val malformed = snapshot(1, 20, 10)
+        assertFalse(ring.record(malformed, 1))
+        assertEquals(ReticleResult.STALE, assessReticle(malformed, Point(10.0, 10.0), ms(30), 1))
+        val mask = mask(1_000) { x, _ -> x == 500 }
+        val thin = snapshot(2, 10, 20, masks = listOf(mask), width = 1_000, height = 1_000)
+        assertEquals(ReticleResult.NO_TARGET, assessReticle(thin, Point(500.0, 500.0), ms(20), 1))
+        val singular = snapshot(3, 10, 20, transform = PixelTransform(0.0, 0.0, 500.0, 0.0, 0.0, 500.0),
+            masks = listOf(mask))
+        assertEquals(ReticleResult.NO_TARGET, assessReticle(singular, Point(50.0, 50.0), ms(20), 1))
+        assertEquals(ReticleResult.NO_TARGET, assessReticle(thin, Point(Double.NaN, 500.0), ms(20), 1))
+    }
+
+    private fun snapshot(
+        id: Long,
+        scene: Long,
+        completed: Long,
+        generation: Long = 1,
+        transform: PixelTransform = identity,
+        masks: List<PersonMask> = emptyList(),
+        width: Int = 100,
+        height: Int = 100,
+    ) = LocalObservation(
+        id, ms(scene), ms(completed), 0, generation, width, height, "replay", transform, masks,
+    )
+
+    private fun mask(size: Int, isPerson: (x: Int, y: Int) -> Boolean) =
+        PersonMask(size, size, BooleanArray(size * size) { isPerson(it % size, it / size) }, 0.9f)
+
+    private fun ms(value: Long) = value * 1_000_000L
+}
