@@ -15,10 +15,10 @@ Read [PRD.md](PRD.md) first, then this file including the engineering appendix. 
 
 ### M0 · Reproducible workspace
 
-- [ ] Inspect JDK, Gradle, Android SDK, ADB, Docker and available devices. Preserve an existing package ID or use a neutral development namespace.
-- [ ] Pin compatible Android Gradle Plugin, Gradle wrapper, Kotlin, SDK and dependencies in a version catalog. Separate Gradle's runtime JDK from Android-compatible bytecode targets. Set up repository modules using appendix B.
-- [ ] Provide a headless build path for the JVM modules on a clean machine without an Android SDK. Keep shared code compatible with the Android minimum API. Add CI jobs for JVM tests, Android lint, unit tests and debug assembly.
-- [ ] Add a landscape activity with Home, Local, Internet, Settings and Camera Check routes. Implement permission denial and retry UI. No authentication dependency.
+- [x] Inspect JDK, Gradle, Android SDK, ADB, Docker and available devices. Preserve an existing package ID or use a neutral development namespace.
+- [x] Pin compatible Android Gradle Plugin, Gradle wrapper, Kotlin, SDK and dependencies in a version catalog. Separate Gradle's runtime JDK from Android-compatible bytecode targets. Set up repository modules using appendix B.
+- [x] Provide a headless build path for the JVM modules on a clean machine without an Android SDK. Keep shared code compatible with the Android minimum API. Add CI jobs for JVM tests, Android lint, unit tests and debug assembly.
+- [x] Add a landscape activity with Home, Local, Internet, Settings and Camera Check routes. Implement permission denial and retry UI. No authentication dependency.
 
 **Exit** A clean checkout builds the shell and runs a JVM smoke test. Document exact prerequisites and commands.
 

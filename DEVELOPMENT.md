@@ -1,0 +1,27 @@
+# Development log
+
+## Build prerequisites
+
+- JDK 21 for Gradle and the dedicated server. Shared modules and Android produce Java 11 bytecode.
+- Android SDK Platform 36, Build Tools 36.0.0, and Platform Tools for Android builds. Set `ANDROID_HOME` to the SDK directory.
+- Use the checked-in Gradle 9.6.1 wrapper. On Unix, run `bash gradlew` in place of `.\gradlew.bat`.
+
+## Verification
+
+| Milestone | Check | Observed result |
+| --- | --- | --- |
+| M0 | `.\gradlew.bat -PserverOnly=true test --no-daemon --console=plain` with both Android SDK environment variables removed | Passed the Kotlin/JVM smoke test. Android modules were excluded. |
+| M0 | `.\gradlew.bat :app:assembleDebug :app:lintDebug :app:testDebugUnitTest --console=plain` | The shell compiled, lint ran, and a debug APK was produced. The app had no unit-test sources at this checkpoint. |
+| M1 | `python tools/import_yolact.py --fetch` and desktop LiteRT 2.5.0 `python tools/import_yolact.py --smoke-test` | SHA-256 and both notices verified. The NASA fixture scored 0.9883 with 7,830 positive mask cells. The blank fixture stayed below the person threshold. |
+| M1 | `.\gradlew.bat :app:assembleDebug :app:lintDebug :vision:testDebugUnitTest :camera:lintDebug --console=plain` | Passed with the camera diagnostic and bundled LiteRT interpreter. A later focused vision run passed all 16 observation and group appearance tests. |
+| M2 | `.\gradlew.bat -PserverOnly=true :game-core:test :protocol:test :transport:test :simulation:test` | Targeted runs passed, including the 11 reducer cases, eight wire/framing cases, and direct authority versus framed production RoomHub scenarios. |
+| M3 | `.\gradlew.bat :lan:testDebugUnitTest :lan:lintDebug` | Passed, including QR and matching/wrong certificate pin cases over desktop TLS. |
+| M3 | `.\gradlew.bat :app:compileDebugKotlin --max-workers=2 --console=plain` | Passed for the integrated Android room screens before the final controller reconciliation edits. A previous APK run hit Windows resource pressure during dex/resource processing. |
+| M4 | `.\gradlew.bat -PserverOnly=true :dedicated:test :dedicated:installDist :dedicated:dependencies --configuration runtimeClasspath --offline --no-daemon` | Passed. TLS loopback verified isolated rooms, owner approval, rotated reconnect tokens, and duplicate suppression. Installed JVM distribution started on an ephemeral TLS port. Runtime graph contains no Android or ML artifacts. |
+| M4 | Eight-player in-process authority workload | 429 processed requests, p95 1.31 ms, peak eight in flight, and about 1.9 MB used-heap increase in a single run. This run did not measure physical clients or group vision. |
+
+JDK 21.0.10, Android SDK Platform 36 and ADB were present on the Windows workstation. ADB reported zero devices. Docker Desktop started later and a container build was launched. Physical preview alignment, offline LAN matches, and sustained thermal measurements remain open.
+
+AGP 9.3.1 and Kotlin 2.2.10 share a root plugin classpath in the Android build to resolve the AGP built-in Kotlin classloading dependency. The server-only root excludes the Android plugins. Antigravity reviewed M0 with medium reasoning effort and a 25-minute timeout.
+
+The MIT-licensed YOLACT-Edge CPU model is pinned in [the model import notes](tools/yolact-model.md). Desktop inference took approximately 400–488 ms in the probe environment. That result exceeds the initial 100 ms observation budget and does not establish phone throughput. Physical devices must qualify before live play is enabled.
