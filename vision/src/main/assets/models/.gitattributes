@@ -1,0 +1,2 @@
+*.tflite binary
+*-LICENSE.txt text eol=lf
