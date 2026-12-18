@@ -1,2 +1,12 @@
 /AGENTS.md
 /.serena/
+/.gradle/
+/.kotlin/
+/.idea/
+/.claude-flow/
+/.swarm/
+/local.properties
+**/build/
+*.iml
+*.jks
+*.keystore
