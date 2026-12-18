@@ -117,7 +117,7 @@ private class Overlay(context: Context, private val surface: Surface) {
         view.isPostProcessingEnabled = false
         renderer.clearOptions = Renderer.ClearOptions().apply {
             clear = true
-            clearColor = floatArrayOf(0f,0f,0f,0f)
+            clearColor = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
         }
     }
     fun resize(w: Int, h: Int) {
