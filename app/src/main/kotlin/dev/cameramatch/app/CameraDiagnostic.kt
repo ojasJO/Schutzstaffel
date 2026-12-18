@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.cameramatch.camera.CameraSession
 import dev.cameramatch.camera.CameraStatus
+import dev.cameramatch.presentation.WeaponLayer
 import dev.cameramatch.vision.LocalObservation
 import dev.cameramatch.vision.Point
 import dev.cameramatch.vision.ReticleResult
@@ -47,6 +48,9 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
     var observation by remember { mutableStateOf<LocalObservation?>(null) }
     var session by remember { mutableStateOf<CameraSession?>(null) }
     var result by remember { mutableStateOf<String?>(null) }
+    var practiceShot by remember { mutableLongStateOf(0L) }
+    val settings = gameSettings(activity)
+    val reduceEffects = thermalQuality(activity)
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtimeNanos()) }
 
     DisposableEffect(preview) {
@@ -91,6 +95,16 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
     val live = evaluate(now)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+        if (status == CameraStatus.Streaming && modelStatus.isEmpty()) {
+            WeaponLayer(
+                modifier = Modifier.fillMaxSize(),
+                mirrored = settings.mirrored,
+                reducedMotion = settings.reducedMotion || reduceEffects,
+                volume = settings.volume,
+                haptics = settings.haptics,
+                shot = practiceShot,
+            )
+        }
         Canvas(Modifier.fillMaxSize()) {
             val color = if (live == ReticleResult.VISIBLE_PERSON) Color.Green else Color.White
             val span = 12.dp.toPx()
@@ -132,6 +146,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically) {
                 result?.let { Text(it, color = Color.White, modifier = Modifier.background(Color.Black).padding(4.dp)) }
                 Button(onClick = {
+                    practiceShot++
                     result = when (evaluate(SystemClock.elapsedRealtimeNanos())) {
                         ReticleResult.VISIBLE_PERSON -> "Person under crosshair"
                         ReticleResult.NO_TARGET -> "No target"
