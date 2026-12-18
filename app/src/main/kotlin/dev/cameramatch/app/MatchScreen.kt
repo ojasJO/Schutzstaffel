@@ -186,8 +186,8 @@ internal fun MatchScreen(
                 if (calibrating) Canvas(Modifier.fillMaxSize()) {
                     val span = 10.dp.toPx()
                     val color = if (evaluated == ReticleResult.VISIBLE_PERSON) Color(0xff8affaf) else Color.White
-                    drawLine(color, center + Offset(-span, 0f), center + Offset(span, 0f), 2.dp.toPx())
-                    drawLine(color, center + Offset(0f, -span), center + Offset(0f, span), 2.dp.toPx())
+                    drawLine(color, this.center + Offset(-span, 0f), this.center + Offset(span, 0f), 2.dp.toPx())
+                    drawLine(color, this.center + Offset(0f, -span), this.center + Offset(0f, span), 2.dp.toPx())
                 }
                 Column(
                     Modifier.align(if (calibrating) Alignment.CenterEnd else Alignment.Center)
