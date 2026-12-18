@@ -1,0 +1,375 @@
+syntax = "proto3";
+
+package dev.cameramatch.protocol;
+option java_package = "dev.cameramatch.protocol";
+option java_multiple_files = true;
+option java_outer_classname = "CameraMatchProtocol";
+
+// All deadline fields are monotonic milliseconds in the authority's clock domain.
+// The sender is established by the connection rather than included in commands.
+message ClientEnvelope {
+  uint32 major = 1;
+  uint32 minor = 2;
+  // Stateful lobby and room controls use the same sequence space as shot and reload.
+  // Shot and reload carry their sequence and match ID within the body.
+  uint64 control_sequence = 3;
+  string control_match_id = 4;
+  oneof body {
+    Hello hello = 10;
+    CreateRoom create_room = 11;
+    Join join = 12;
+    Resume resume = 13;
+    ApproveJoin approve_join = 14;
+    Ready ready = 15;
+    CalibrationStatus calibration_status = 16;
+    StartCalibration start_calibration = 17;
+    StartMatch start_match = 18;
+    Shot shot = 19;
+    Reload reload = 20;
+    Ping ping = 21;
+    RequestSnapshot request_snapshot = 22;
+    Rematch rematch = 23;
+    Leave leave = 24;
+    ConfigureRoom configure_room = 25;
+  }
+}
+
+message ServerEnvelope {
+  uint32 major = 1;
+  uint32 minor = 2;
+  oneof body {
+    Welcome welcome = 10;
+    AdmissionPending admission_pending = 11;
+    AdmissionRequested admission_requested = 12;
+    LobbyState lobby_state = 13;
+    CalibrationStage calibration_stage = 14;
+    MatchStart match_start = 15;
+    CommandResult command_result = 16;
+    GameplayEvent event = 17;
+    Pong pong = 18;
+    Snapshot snapshot = 19;
+    MatchEnd match_end = 20;
+    Aborted aborted = 21;
+    ProtocolError error = 22;
+  }
+}
+
+enum MatchMode {
+  MATCH_MODE_UNSPECIFIED = 0;
+  MATCH_MODE_DUEL = 1;
+  MATCH_MODE_FREE_FOR_ALL = 2;
+  MATCH_MODE_TEAMS = 3;
+}
+
+enum RoomPhase {
+  ROOM_PHASE_UNSPECIFIED = 0;
+  ROOM_PHASE_LOBBY = 1;
+  ROOM_PHASE_CALIBRATION = 2;
+  ROOM_PHASE_COUNTDOWN = 3;
+  ROOM_PHASE_ACTIVE = 4;
+  ROOM_PHASE_RESULTS = 5;
+  ROOM_PHASE_CLOSED = 6;
+  ROOM_PHASE_ABORTED = 7;
+}
+
+enum CalibrationResult {
+  CALIBRATION_RESULT_UNSPECIFIED = 0;
+  CALIBRATION_RESULT_READY = 1;
+  CALIBRATION_RESULT_RETRY = 2;
+  CALIBRATION_RESULT_CONFLICT = 3;
+}
+
+enum RejectionReason {
+  REJECTION_REASON_UNSPECIFIED = 0;
+  REJECTION_REASON_PROTOCOL = 1;
+  REJECTION_REASON_BAD_REQUEST = 2;
+  REJECTION_REASON_ROOM_NOT_FOUND = 3;
+  REJECTION_REASON_ROOM_FULL = 4;
+  REJECTION_REASON_ADMISSION_DENIED = 5;
+  REJECTION_REASON_UNAUTHENTICATED = 6;
+  REJECTION_REASON_RATE_LIMITED = 7;
+  REJECTION_REASON_WRONG_MATCH = 8;
+  REJECTION_REASON_WRONG_PHASE = 9;
+  REJECTION_REASON_WRONG_LIFE = 10;
+  REJECTION_REASON_DISCONNECTED = 11;
+  REJECTION_REASON_ELIMINATED = 12;
+  REJECTION_REASON_RELOADING = 13;
+  REJECTION_REASON_EMPTY = 14;
+  REJECTION_REASON_FULL_MAGAZINE = 15;
+  REJECTION_REASON_COOLDOWN = 16;
+  REJECTION_REASON_OUT_OF_ORDER = 17;
+  REJECTION_REASON_NOT_OWNER = 18;
+  REJECTION_REASON_STALE_ROSTER = 19;
+  REJECTION_REASON_NOT_READY = 20;
+  REJECTION_REASON_ROOM_EXPIRED = 21;
+  REJECTION_REASON_SERVER_BUSY = 22;
+}
+
+enum EndReason {
+  END_REASON_UNSPECIFIED = 0;
+  END_REASON_TIMEOUT = 1;
+  END_REASON_INSUFFICIENT_PLAYERS = 2;
+  END_REASON_EMPTY_TEAM = 3;
+  END_REASON_RECONNECT_EXPIRED = 4;
+  END_REASON_HOST_LOST = 5;
+  END_REASON_SERVER_SHUTDOWN = 6;
+  END_REASON_DUEL_DISCONNECT = 7;
+}
+
+message Rules {
+  MatchMode mode = 1;
+  uint32 duration_ms = 2;
+}
+
+message TeamAssignment {
+  uint32 slot = 1;
+  uint32 team = 2;
+}
+
+message Hello {
+  uint32 build = 1;
+}
+
+message CreateRoom {
+  Rules rules = 1;
+}
+
+message Join {
+  oneof destination {
+    string room_id = 1;
+    string room_locator = 2;
+  }
+  bytes invitation = 3;
+}
+
+message Resume {
+  string room_id = 1;
+  bytes reconnect_token = 2;
+  uint64 last_event_seen = 3;
+}
+
+message ApproveJoin {
+  uint64 request_id = 1;
+  bool approved = 2;
+}
+
+message ConfigureRoom {
+  Rules rules = 1;
+  repeated TeamAssignment teams = 2;
+  uint64 roster_revision = 3;
+}
+
+message Ready {
+  uint64 roster_revision = 1;
+  bool camera_ready = 2;
+  bool model_ready = 3;
+}
+
+message CalibrationStatus {
+  uint64 roster_revision = 1;
+  uint32 stage = 2;
+  CalibrationResult result = 3;
+  repeated uint32 conflicting_slots = 4;
+}
+
+message StartCalibration {
+  uint64 roster_revision = 1;
+}
+
+message StartMatch {
+  uint64 roster_revision = 1;
+}
+
+message Shot {
+  string match_id = 1;
+  uint64 sequence = 2;
+  uint64 shooter_life_id = 3;
+  uint64 local_shot_time_ms = 4;
+  optional uint32 target_slot = 5;
+  optional uint64 target_life_id = 6;
+}
+
+message Reload {
+  string match_id = 1;
+  uint64 sequence = 2;
+  uint64 shooter_life_id = 3;
+}
+
+message Ping {
+  uint64 nonce = 1;
+  uint64 local_sent_at_ms = 2;
+}
+
+message RequestSnapshot {
+  uint64 last_event_seen = 1;
+}
+
+message Rematch {
+  string previous_match_id = 1;
+}
+
+message Leave {}
+
+message Welcome {
+  string room_id = 1;
+  uint32 slot = 2;
+  uint64 session_generation = 3;
+  bytes reconnect_token = 4;
+  Rules rules = 5;
+  optional string room_locator = 6;
+}
+
+message AdmissionPending {
+  uint64 request_id = 1;
+  uint64 expires_at_ms = 2;
+}
+
+message AdmissionRequested {
+  uint64 request_id = 1;
+  uint64 expires_at_ms = 2;
+}
+
+message PlayerState {
+  uint32 slot = 1;
+  optional uint32 team = 2;
+  uint64 life_id = 3;
+  uint32 health = 4;
+  uint32 ammo = 5;
+  uint64 next_fire_at_ms = 6;
+  optional uint64 reload_until_ms = 7;
+  optional uint64 respawn_at_ms = 8;
+  optional uint64 protected_until_ms = 9;
+  bool connected = 10;
+  bool ready = 11;
+  uint32 eliminations = 12;
+  uint32 deaths = 13;
+  uint32 accepted_shots = 14;
+  uint32 confirmed_hits = 15;
+  optional uint64 reserved_until_ms = 16;
+  bool departed = 17;
+  bool calibrated = 18;
+}
+
+message LobbyState {
+  uint64 roster_revision = 1;
+  uint32 owner_slot = 2;
+  RoomPhase phase = 3;
+  Rules rules = 4;
+  repeated PlayerState players = 5;
+}
+
+message CalibrationStage {
+  uint64 roster_revision = 1;
+  uint32 stage = 2;
+  optional uint32 subject_slot = 3;
+}
+
+message MatchStart {
+  string match_id = 1;
+  uint64 starts_at_ms = 2;
+  uint64 ends_at_ms = 3;
+  Rules rules = 4;
+}
+
+message CommandResult {
+  uint64 sequence = 1;
+  bool accepted = 2;
+  RejectionReason reason = 3;
+  uint32 ammo = 4;
+  uint64 next_fire_at_ms = 5;
+  uint64 revision = 6;
+  optional uint64 reload_until_ms = 7;
+}
+
+message Damage {
+  uint32 shooter_slot = 1;
+  uint32 target_slot = 2;
+  uint64 target_life_id = 3;
+  uint32 damage = 4;
+  uint32 health = 5;
+}
+
+message Eliminated {
+  uint32 scorer_slot = 1;
+  uint32 target_slot = 2;
+  uint64 target_life_id = 3;
+  uint64 respawn_at_ms = 4;
+  uint32 scorer_eliminations = 5;
+  uint32 target_deaths = 6;
+}
+
+message Respawned {
+  uint32 slot = 1;
+  uint64 life_id = 2;
+  uint32 health = 3;
+  uint32 ammo = 4;
+  uint64 protected_until_ms = 5;
+}
+
+message ConnectionChanged {
+  uint32 slot = 1;
+  bool connected = 2;
+  optional uint64 reserved_until_ms = 3;
+}
+
+message GameplayEvent {
+  uint64 event_id = 1;
+  uint64 revision = 2;
+  string match_id = 3;
+  oneof effect {
+    Damage damage = 10;
+    Eliminated eliminated = 11;
+    Respawned respawned = 12;
+    ConnectionChanged connection_changed = 13;
+  }
+}
+
+message Pong {
+  uint64 nonce = 1;
+  uint64 local_sent_at_ms = 2;
+  uint64 server_received_at_ms = 3;
+  uint64 server_sent_at_ms = 4;
+}
+
+message TeamScore {
+  uint32 team = 1;
+  uint32 eliminations = 2;
+}
+
+message Snapshot {
+  uint64 revision = 1;
+  uint64 last_processed_sequence = 2;
+  uint64 last_event = 3;
+  RoomPhase phase = 4;
+  string match_id = 5;
+  optional uint64 starts_at_ms = 6;
+  optional uint64 ends_at_ms = 7;
+  uint64 roster_revision = 8;
+  uint32 owner_slot = 9;
+  Rules rules = 10;
+  repeated PlayerState players = 11;
+  repeated TeamScore team_scores = 12;
+  optional uint64 paused_at_ms = 13;
+  uint32 calibration_stage = 14;
+  optional uint32 calibration_subject = 15;
+}
+
+message MatchEnd {
+  string match_id = 1;
+  uint64 final_revision = 2;
+  EndReason reason = 3;
+  repeated PlayerState standings = 4;
+  repeated TeamScore team_scores = 5;
+  repeated uint32 winning_slots = 6;
+  repeated uint32 winning_teams = 7;
+}
+
+message Aborted {
+  string match_id = 1;
+  uint64 final_revision = 2;
+  EndReason reason = 3;
+}
+
+message ProtocolError {
+  RejectionReason reason = 1;
+}
