@@ -1,0 +1,342 @@
+package dev.cameramatch.transport
+
+import com.google.protobuf.ByteString
+import dev.cameramatch.authority.AuthorityClock
+import dev.cameramatch.authority.CommandRequest
+import dev.cameramatch.authority.CommandStatus
+import dev.cameramatch.authority.RoomAuthority
+import dev.cameramatch.authority.RoomUpdate
+import dev.cameramatch.authority.SessionHandle
+import dev.cameramatch.authority.SessionWelcome
+import dev.cameramatch.core.Command
+import dev.cameramatch.core.Hosting
+import dev.cameramatch.core.Mode
+import dev.cameramatch.core.Phase
+import dev.cameramatch.core.RoomState
+import dev.cameramatch.core.Rules
+import dev.cameramatch.core.Target
+import dev.cameramatch.protocol.*
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+/** Common protocol boundary for the phone's in-process client and both TLS listeners. */
+class RoomHub(
+    private val hosting: Hosting,
+    private val maximumRooms: Int = if (hosting == Hosting.LAN) 1 else 32,
+    private val idleRoomMs: Long = 180_000,
+    private val resultsRoomMs: Long = 60_000,
+    private val clock: AuthorityClock = AuthorityClock.monotonic(),
+) : AutoCloseable {
+    data class LanRoom(val id: String, val invitation: String, val expiresAtEpochSeconds: Long)
+
+    private val random = SecureRandom()
+    private val rooms = ConcurrentHashMap<String, ManagedRoom>()
+    private val pending = ConcurrentHashMap<Long, Pending>()
+    private val requestIds = AtomicLong()
+    private val closed = AtomicBoolean()
+    private val housekeeping = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "camera-room-housekeeping").apply { isDaemon = true }
+    }
+    val activeRooms: Int get() = rooms.size
+
+    init {
+        require(maximumRooms in 1..512 && idleRoomMs > 0 && resultsRoomMs > 0)
+        housekeeping.scheduleWithFixedDelay(::housekeeping, 2, 2, TimeUnit.SECONDS)
+    }
+
+    private inner class ManagedRoom(val id: String, val locator: String?, val invite: String?, rules: Rules) {
+        val peers = ConcurrentHashMap<Int, Peer>()
+        val expiresAtEpochSeconds = System.currentTimeMillis() / 1000 + 300
+        @Volatile var lastActivity = clock.nowMs()
+        @Volatile var phaseSince = lastActivity
+        @Volatile var publishedPhase = Phase.LOBBY
+        val authority = RoomAuthority(RoomState(rules = rules, hosting = hosting), clock, ::publish)
+
+        private fun publish(update: RoomUpdate) {
+            if (publishedPhase != update.state.phase) {
+                publishedPhase = update.state.phase
+                phaseSince = clock.nowMs()
+            }
+            for (peer in peers.values) {
+                if (peer.welcomed) {
+                    update.events.forEach { event -> event.wire(update.state)?.let(peer::emit) }
+                    peer.snapshot(update.state)
+                }
+            }
+        }
+    }
+
+    private data class Pending(val roomId: String, val peer: Peer, val expiresAt: Long)
+
+    fun open(send: (ServerEnvelope) -> Unit, end: () -> Unit = {}): Peer = Peer(send, end)
+
+    fun invitation(peer: Peer): LanRoom? {
+        val room = peer.roomId?.let(rooms::get) ?: return null
+        if (peer.slot != room.authority.snapshot.ownerSlot) return null
+        return LanRoom(room.id, room.invite ?: return null, room.expiresAtEpochSeconds)
+    }
+
+    inner class Peer internal constructor(
+        private val send: (ServerEnvelope) -> Unit,
+        private val end: () -> Unit,
+    ) : AutoCloseable {
+        private val done = AtomicBoolean()
+        @Volatile internal var roomId: String? = null
+            private set
+        @Volatile private var session: SessionHandle? = null
+        @Volatile internal var welcomed = false
+            private set
+        @Volatile private var lastProcessed = 0L
+        @Volatile private var processedMatch = 0L
+        @Volatile private var hello = false
+        private var admissionWindow = 0L
+        private var admissionAttempts = 0
+        internal val slot get() = session?.slot
+
+        /** Called serially by the owning connection or its local input queue. */
+        fun receive(message: ClientEnvelope) {
+            if (done.get() || closed.get()) return
+            val at = clock.nowMs()
+            if (!ProtocolVersion.accepts(message.major)) {
+                error(RejectionReason.REJECTION_REASON_PROTOCOL)
+                return
+            }
+            if (message.hasHello()) {
+                hello = message.hello.build > 0
+                if (!hello) error(RejectionReason.REJECTION_REASON_PROTOCOL)
+                return
+            }
+            if (!hello) {
+                error(RejectionReason.REJECTION_REASON_PROTOCOL)
+                return
+            }
+            val room = roomId?.let(rooms::get)
+            if (message.hasPing()) {
+                emit(envelope().setPong(Pong.newBuilder().setNonce(message.ping.nonce)
+                    .setLocalSentAtMs(message.ping.localSentAtMs).setServerReceivedAtMs(at)
+                    .setServerSentAtMs(clock.nowMs())).build())
+                return
+            }
+            if (room == null) {
+                if (at - admissionWindow >= 60_000) { admissionWindow = at; admissionAttempts = 0 }
+                if (++admissionAttempts > 8) {
+                    error(RejectionReason.REJECTION_REASON_RATE_LIMITED)
+                    return
+                }
+                when (message.bodyCase) {
+                    ClientEnvelope.BodyCase.CREATE_ROOM -> create(this, message.createRoom)
+                    ClientEnvelope.BodyCase.JOIN -> join(this, message.join)
+                    ClientEnvelope.BodyCase.RESUME -> resume(this, message.resume)
+                    else -> error(RejectionReason.REJECTION_REASON_UNAUTHENTICATED)
+                }
+                return
+            }
+            val handle = session ?: return
+            room.lastActivity = at
+            when (message.bodyCase) {
+                ClientEnvelope.BodyCase.APPROVE_JOIN -> approve(this, room, message.approveJoin)
+                ClientEnvelope.BodyCase.REQUEST_SNAPSHOT -> snapshot(room.authority.snapshot)
+                ClientEnvelope.BodyCase.LEAVE -> {
+                    room.authority.leave(handle).get(5, TimeUnit.SECONDS)
+                    close()
+                }
+                else -> applyCommand(room, handle, message)
+            }
+        }
+
+        private fun applyCommand(room: ManagedRoom, handle: SessionHandle, message: ClientEnvelope) {
+            var match = message.controlMatchId
+            var sequence = message.controlSequence
+            val state = room.authority.snapshot
+            val command = when (message.bodyCase) {
+                ClientEnvelope.BodyCase.READY -> message.ready.let {
+                    Command.Ready(it.rosterRevision, it.cameraReady && it.modelReady)
+                }
+                ClientEnvelope.BodyCase.CALIBRATION_STATUS -> message.calibrationStatus.let {
+                    Command.CalibrationStatus(it.rosterRevision, it.stage, it.result == CalibrationResult.CALIBRATION_RESULT_READY)
+                }
+                ClientEnvelope.BodyCase.START_CALIBRATION -> {
+                    if (message.startCalibration.rosterRevision != state.rosterRevision) return error(RejectionReason.REJECTION_REASON_STALE_ROSTER)
+                    Command.Start
+                }
+                ClientEnvelope.BodyCase.CONFIGURE_ROOM -> {
+                    val wanted = message.configureRoom
+                    if (wanted.rosterRevision != state.rosterRevision) return error(RejectionReason.REJECTION_REASON_STALE_ROSTER)
+                    val rules = wanted.rules.core()?.takeIf { it.mode == Mode.DUEL }
+                        ?: return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
+                    Command.Configure(rules, wanted.teamsList.associate { it.slot to it.team })
+                }
+                ClientEnvelope.BodyCase.SHOT -> message.shot.let {
+                    match = it.matchId
+                    sequence = it.sequence
+                    if (it.hasTargetSlot() != it.hasTargetLifeId()) return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
+                    val target = if (it.hasTargetSlot()) Target(it.targetSlot, it.targetLifeId) else null
+                    Command.Shot(it.shooterLifeId, target)
+                }
+                ClientEnvelope.BodyCase.RELOAD -> message.reload.let {
+                    match = it.matchId
+                    sequence = it.sequence
+                    Command.Reload(it.shooterLifeId)
+                }
+                ClientEnvelope.BodyCase.REMATCH -> Command.Rematch
+                else -> return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
+            }
+            val id = match.toLongOrNull() ?: return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
+            val reply = room.authority.command(handle, CommandRequest(id, sequence, command)).get(5, TimeUnit.SECONDS)
+            if (reply.status == CommandStatus.PROCESSED) {
+                if (processedMatch != id) { processedMatch = id; lastProcessed = 0 }
+                lastProcessed = maxOf(lastProcessed, sequence)
+            }
+            emit(reply.wire(room.authority.snapshot, handle.slot))
+        }
+
+        internal fun attach(roomId: String, locator: String?, welcome: SessionWelcome, last: Long) {
+            session = welcome.session
+            this.roomId = roomId
+            processedMatch = welcome.snapshot.matchId
+            lastProcessed = last
+            emit(envelope().setWelcome(Welcome.newBuilder().setRoomId(roomId).setSlot(welcome.session.slot)
+                .setSessionGeneration(welcome.session.generation).setRules(welcome.snapshot.rules.wire())
+                .setReconnectToken(ByteString.copyFromUtf8(welcome.reconnectToken))
+                .also { if (locator != null) it.roomLocator = locator }).build())
+            snapshot(welcome.snapshot)
+            welcomed = true
+        }
+
+        internal fun snapshot(state: RoomState) {
+            emit(state.wireSnapshot(if (processedMatch == state.matchId) lastProcessed else 0))
+        }
+
+        internal fun emit(message: ServerEnvelope) {
+            if (!done.get()) send(message)
+        }
+
+        internal fun error(reason: RejectionReason) {
+            emit(envelope().setError(ProtocolError.newBuilder().setReason(reason)).build())
+        }
+
+        override fun close() {
+            if (!done.compareAndSet(false, true)) return
+            pending.entries.removeIf { it.value.peer === this }
+            val handle = session
+            val room = roomId?.let(rooms::get)
+            if (room != null && handle != null && room.peers.remove(handle.slot, this)) room.authority.disconnect(handle)
+            end()
+        }
+    }
+
+    @Synchronized
+    private fun create(peer: Peer, request: CreateRoom) {
+        if (rooms.size >= maximumRooms) return peer.error(RejectionReason.REJECTION_REASON_SERVER_BUSY)
+        val rules = if (request.hasRules()) request.rules.core() else Rules()
+        if (rules == null || rules.mode != Mode.DUEL) return peer.error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
+        val id = UUID.randomUUID().toString()
+        val locator = if (hosting == Hosting.DEDICATED) generateSequence {
+            (random.nextInt(900_000) + 100_000).toString()
+        }.first { candidate -> rooms.values.none { it.locator == candidate } } else null
+        val token = if (hosting == Hosting.LAN) {
+            Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(random::nextBytes))
+        } else null
+        val room = ManagedRoom(id, locator, token, rules)
+        rooms[id] = room
+        addPeer(room, peer)
+    }
+
+    private fun join(peer: Peer, request: Join) {
+        val room = when (request.destinationCase) {
+            Join.DestinationCase.ROOM_ID -> rooms[request.roomId]
+            Join.DestinationCase.ROOM_LOCATOR -> rooms.values.firstOrNull { it.locator == request.roomLocator }
+            else -> null
+        } ?: return peer.error(RejectionReason.REJECTION_REASON_ROOM_NOT_FOUND)
+        if (room.authority.snapshot.phase != Phase.LOBBY || room.authority.snapshot.players.size >= 2) {
+            return peer.error(RejectionReason.REJECTION_REASON_ROOM_FULL)
+        }
+        if (hosting == Hosting.LAN) {
+            if (System.currentTimeMillis() / 1000 >= room.expiresAtEpochSeconds ||
+                !MessageDigest.isEqual(room.invite?.toByteArray(), request.invitation.toByteArray())
+            ) return peer.error(RejectionReason.REJECTION_REASON_ADMISSION_DENIED)
+            addPeer(room, peer)
+            return
+        }
+        val owner = room.authority.snapshot.ownerSlot?.let(room.peers::get)
+            ?: return peer.error(RejectionReason.REJECTION_REASON_ADMISSION_DENIED)
+        if (pending.values.count { it.roomId == room.id } >= 4 || pending.values.any { it.peer === peer }) {
+            return peer.error(RejectionReason.REJECTION_REASON_RATE_LIMITED)
+        }
+        val id = requestIds.incrementAndGet()
+        val expires = clock.nowMs() + 30_000
+        pending[id] = Pending(room.id, peer, expires)
+        peer.emit(envelope().setAdmissionPending(AdmissionPending.newBuilder().setRequestId(id).setExpiresAtMs(expires)).build())
+        owner.emit(envelope().setAdmissionRequested(AdmissionRequested.newBuilder().setRequestId(id).setExpiresAtMs(expires)).build())
+    }
+
+    private fun approve(peer: Peer, room: ManagedRoom, message: ApproveJoin) {
+        if (room.authority.snapshot.ownerSlot != peer.slot) return peer.error(RejectionReason.REJECTION_REASON_NOT_OWNER)
+        val request = pending[message.requestId]?.takeIf { it.roomId == room.id }
+            ?: return peer.error(RejectionReason.REJECTION_REASON_ADMISSION_DENIED)
+        if (!pending.remove(message.requestId, request)) return
+        if (message.approved && request.expiresAt > clock.nowMs()) addPeer(room, request.peer)
+        else request.peer.error(RejectionReason.REJECTION_REASON_ADMISSION_DENIED)
+    }
+
+    private fun addPeer(room: ManagedRoom, peer: Peer) {
+        val welcome = room.authority.join().get(5, TimeUnit.SECONDS)
+            ?: return peer.error(RejectionReason.REJECTION_REASON_ROOM_FULL)
+        room.peers[welcome.session.slot] = peer
+        peer.attach(room.id, room.locator, welcome, 0)
+        peer.snapshot(room.authority.snapshot)
+    }
+
+    private fun resume(peer: Peer, request: Resume) {
+        val room = rooms[request.roomId] ?: return peer.error(RejectionReason.REJECTION_REASON_ROOM_NOT_FOUND)
+        val welcome = room.authority.resume(request.reconnectToken.toStringUtf8()).get(5, TimeUnit.SECONDS)
+            ?: return peer.error(RejectionReason.REJECTION_REASON_UNAUTHENTICATED)
+        val previous = room.peers.put(welcome.session.slot, peer)
+        previous?.close()
+        val last = room.authority.lastProcessedSequence(welcome.session).get(5, TimeUnit.SECONDS)
+        peer.attach(room.id, room.locator, welcome, last)
+        peer.snapshot(room.authority.snapshot)
+    }
+
+    fun suspendLanHost() { if (hosting == Hosting.LAN) rooms.values.forEach { it.authority.suspendHost() } }
+    fun resumeLanHost() { if (hosting == Hosting.LAN) rooms.values.forEach { it.authority.resumeHost() } }
+
+    private fun housekeeping() {
+        if (closed.get()) return
+        val now = clock.nowMs()
+        pending.forEach { (id, request) ->
+            if (now >= request.expiresAt && pending.remove(id, request)) {
+                runCatching { request.peer.error(RejectionReason.REJECTION_REASON_ADMISSION_DENIED) }
+            }
+        }
+        rooms.forEach { (id, room) ->
+            val phase = room.authority.snapshot.phase
+            val expired = phase == Phase.CLOSED || phase == Phase.ABORTED && now - room.phaseSince >= 2_000 ||
+                phase == Phase.LOBBY && now - room.lastActivity >= idleRoomMs ||
+                phase == Phase.RESULTS && now - room.phaseSince >= resultsRoomMs
+            if (expired && rooms.remove(id, room)) closeRoom(room)
+            else room.peers.values.forEach { peer -> runCatching { if (peer.welcomed) peer.snapshot(room.authority.snapshot) } }
+        }
+    }
+
+    private fun closeRoom(room: ManagedRoom) {
+        room.authority.close()
+        room.peers.values.forEach(Peer::close)
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        housekeeping.shutdownNow()
+        pending.values.forEach { it.peer.close() }
+        pending.clear()
+        rooms.values.forEach(::closeRoom)
+        rooms.clear()
+    }
+}
