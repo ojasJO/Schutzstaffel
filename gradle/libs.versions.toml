@@ -13,7 +13,7 @@ protobuf = "4.33.4"
 protobufPlugin = "0.10.1"
 zxing = "3.5.3"
 bouncycastle = "1.84"
-filament = "1.81.1"
+filament = "1.75.0"
 datastore = "1.2.0"
 
 [libraries]
