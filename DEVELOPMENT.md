@@ -1,5 +1,15 @@
 # Development log
 
+## Android presentation integration
+
+The integration branch starts from `3261aa7`. The standalone prototype used a different application ID, packet format, room engine, camera adapter, and model. Its APK cannot join rooms hosted by this implementation. Install the same branch build on both phones. The earlier prototype's test results do not apply to this branch.
+
+The client keeps the existing CameraX viewport, YOLACT model, observation ring, 100 ms freshness check, and calibration gate. Both hosting modes still enter RoomHub and RoomAuthority through the existing Protobuf contract. The presentation module receives local shot IDs, confirmed damage IDs, the reload deadline and device preferences. It receives no camera frames or room credentials.
+
+The original animated projector and four short sounds are checked in. Regenerate them with `python presentation/tools/generate_projector.py` using Python 3.11. This generator uses only the standard library. The earlier Blender experiment in `generate_assets.py` produces separate assets.
+
+On Android 15 and 16, open **Camera Check** and try a practice shot. Check that the preview remains visible behind the model and the reticle stays fixed. Repeat with mirrored controls, reduced motion, muted audio and after backgrounding. In a real duel, verify that held fire stops on focus loss, the reload animation follows the authoritative deadline, and reconnecting does not replay old effects. Physical-device verification is still required.
+
 ## Build prerequisites
 
 - JDK 21 for Gradle and the dedicated server. Shared modules and Android produce Java 11 bytecode.

@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.semantics.Role
@@ -38,6 +39,7 @@ import dev.cameramatch.camera.CameraSession
 import dev.cameramatch.camera.CameraStatus
 import dev.cameramatch.lan.LanInvitation
 import dev.cameramatch.lan.LanQr
+import dev.cameramatch.presentation.WeaponLayer
 import dev.cameramatch.protocol.RoomPhase
 import dev.cameramatch.vision.LocalObservation
 import dev.cameramatch.vision.ObservationRing
@@ -61,6 +63,8 @@ internal fun MatchScreen(
 ) {
     val client = remember(activity) { MatchController(activity.applicationContext) }
     val settings = gameSettings(activity)
+    val reduceEffects = thermalQuality(activity)
+    val focused = LocalWindowInfo.current.isWindowFocused
     var foreground by remember { mutableStateOf(true) }
     var scanning by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -137,7 +141,7 @@ internal fun MatchScreen(
             if (round && own != null && state != null) {
                 val authorityNow = client.authorityTime(now)
                 val lastFresh = lastFreshMs != Long.MIN_VALUE && now - lastFreshMs <= 700
-                val firingAllowed = foreground && client.connected && phase == RoomPhase.ROOM_PHASE_ACTIVE &&
+                val firingAllowed = foreground && focused && client.connected && phase == RoomPhase.ROOM_PHASE_ACTIVE &&
                     !state.hasPausedAtMs() && own.health > 0 && lastFresh && !menu && modelFailure == null
                 val opponent = state.playersList.singleOrNull { it.slot != own.slot && !it.departed }
                 val protected = opponent?.hasProtectedUntilMs() == true && opponent.protectedUntilMs > authorityNow
@@ -148,6 +152,22 @@ internal fun MatchScreen(
                         ReticleResult.VISIBLE_PERSON
                     ) opponent else null
                     client.shoot(candidate)
+                }
+                val hitEvent = if (client.damageEvent?.shooterSlot == own.slot) client.hitEventId else 0L
+                val reloading = own.hasReloadUntilMs() && own.reloadUntilMs > authorityNow
+                if (showCamera && !state.hasPausedAtMs() && client.connected) {
+                    WeaponLayer(
+                        modifier = Modifier.fillMaxSize(),
+                        mirrored = settings.mirrored,
+                        reducedMotion = settings.reducedMotion || reduceEffects,
+                        volume = settings.volume,
+                        haptics = settings.haptics,
+                        shot = client.attemptedShot,
+                        hit = hitEvent,
+                        damage = if (client.damageEvent?.targetSlot == own.slot) client.hitEventId else 0L,
+                        reloadEnd = if (reloading) now + (own.reloadUntilMs - authorityNow) else 0L,
+                        alive = own.health > 0,
+                    )
                 }
                 RoundHud(
                     health = own.health,
@@ -164,11 +184,11 @@ internal fun MatchScreen(
                         evaluated == ReticleResult.AMBIGUOUS -> "Keep uninvolved people out of the play area."
                         else -> null
                     },
-                    reloading = own.hasReloadUntilMs() && own.reloadUntilMs > authorityNow,
+                    reloading = reloading,
                     reticle = evaluated,
                     protected = protected,
                     firingAllowed = firingAllowed,
-                    hitEvent = if (client.damageEvent?.shooterSlot == own.slot) client.hitEventId else 0,
+                    hitEvent = hitEvent,
                     mirrored = settings.mirrored,
                     onFire = shoot,
                     onReload = client::reload,
@@ -422,11 +442,12 @@ private fun RoundHud(
     LaunchedEffect(held, firingAllowed) {
         if (!firingAllowed) held = false
         while (held && firingAllowed) {
-            fire()
             delay(200)
+            if (held && firingAllowed) fire()
         }
     }
     LaunchedEffect(hitEvent) {
+        confirmed = false
         if (hitEvent > 0) {
             confirmed = true
             delay(180)
@@ -470,6 +491,7 @@ private fun RoundHud(
                         }
                         .pointerInput(firingAllowed) {
                             if (firingAllowed) detectTapGestures(onPress = {
+                                fire()
                                 held = true
                                 try { tryAwaitRelease() } finally { held = false }
                             })

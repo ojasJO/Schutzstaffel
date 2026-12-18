@@ -11,3 +11,7 @@
 *.iml
 *.jks
 *.keystore
+/.work/
+/dist/
+/plan.txt
+*.p12
