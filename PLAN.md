@@ -34,10 +34,10 @@ Read [PRD.md](PRD.md) first, then this file including the engineering appendix. 
 
 ### M2 · Deterministic game core and protocol
 
-- [ ] Implement a pure reducer with injected clock, typed commands, state snapshots and ordered events. Cover every rule in PRD section 3. Use integer monotonic milliseconds for authority deadlines. Keep device camera timestamps in their own clock domain.
-- [ ] Define Protobuf schemas, golden wire fixtures, session validation and one room mailbox. Assign sequence numbers per authenticated session and match. Keep sequence continuity on resume and issue a new match ID on rematch.
-- [ ] Implement the in-memory host adapter and a simulated remote client through the same command boundary. Run identical traces through both. Test malformed frames, stale lives, early shots, duplicate inputs and invalid slots.
-- [ ] Build a test harness that advances a fake clock with no real sleeps. Assert invariants after every action including HP bounds, magazine capacity, score monotonicity and one elimination per life.
+- [x] Implement a pure reducer with injected clock, typed commands, state snapshots and ordered events. Cover every rule in PRD section 3. Use integer monotonic milliseconds for authority deadlines. Keep device camera timestamps in their own clock domain.
+- [x] Define Protobuf schemas, golden wire fixtures, session validation and one room mailbox. Assign sequence numbers per authenticated session and match. Keep sequence continuity on resume and issue a new match ID on rematch.
+- [x] Implement the in-memory host adapter and a simulated remote client through the same command boundary. Run identical traces through both. Test malformed frames, stale lives, early shots, duplicate inputs and invalid slots.
+- [x] Build a test harness that advances a fake clock with no real sleeps. Assert invariants after every action including HP bounds, magazine capacity, score monotonicity and one elimination per life.
 
 **Exit** AC-02 passes. The following deterministic cases are mandatory.
 
@@ -61,10 +61,10 @@ Read [PRD.md](PRD.md) first, then this file including the engineering appendix. 
 
 ### M4 · Dedicated service
 
-- [ ] Package the same room authority as a headless JVM service with a configurable listener, TLS, bounded room registry, admission checks, expiry and graceful shutdown. Provide a Dockerfile and local run command. Document certificate configuration for a test device.
-- [ ] Implement internet create, code entry, host admission and owner reassignment. Move the client between transports only before room creation or joining.
-- [ ] Add loopback integration tests with real framed connections, separate rooms, dropped replies, reconnect token rotation and delayed commands. Assert canonical state equivalence against M2.
-- [ ] Run simulated eight-player sessions. Track memory, queue backlog and p95 command latency. Inspect the runtime dependency graph and packaged files for Android, ML and model artifacts.
+- [x] Package the same room authority as a headless JVM service with a configurable listener, TLS, bounded room registry, admission checks, expiry and graceful shutdown. Provide a Dockerfile and local run command. Document certificate configuration for a test device.
+- [x] Implement internet create, code entry, host admission and owner reassignment. Move the client between transports only before room creation or joining.
+- [x] Add loopback integration tests with real framed connections, separate rooms, dropped replies, reconnect token rotation and delayed commands. Assert canonical state equivalence against M2.
+- [x] Run simulated eight-player sessions. Track memory, queue backlog and p95 command latency. Inspect the runtime dependency graph and packaged files for Android, ML and model artifacts.
 
 **Exit** AC-04, AC-05 and AC-06. Verify online play on separate connections when a test deployment is available.
 
