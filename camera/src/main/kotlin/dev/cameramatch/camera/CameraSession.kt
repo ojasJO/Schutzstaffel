@@ -1,0 +1,295 @@
+package dev.cameramatch.camera
+
+import android.graphics.Matrix
+import android.hardware.camera2.CameraCharacteristics
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Range
+import android.util.Size
+import android.view.View
+import android.view.ViewTreeObserver
+import androidx.annotation.MainThread
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.camera.view.TransformExperimental
+import androidx.camera.view.transform.CoordinateTransform
+import androidx.camera.view.transform.ImageProxyTransformFactory
+import androidx.camera.view.transform.OutputTransform
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.Observer
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+
+/** Owns the analysis and preview use cases for one PreviewView. Create and close on the main thread. */
+@OptIn(markerClass = [TransformExperimental::class, ExperimentalCamera2Interop::class])
+class CameraSession @MainThread constructor(
+    private val preview: PreviewView,
+    private val owner: LifecycleOwner,
+    private val onStatus: (CameraStatus) -> Unit,
+    private val onFrame: (CameraFrame) -> Unit,
+) : AutoCloseable, View.OnAttachStateChangeListener {
+    private val executor = Executors.newSingleThreadExecutor()
+    private val sourceTransform = ImageProxyTransformFactory()
+    private var provider: ProcessCameraProvider? = null
+    private var binding: Binding? = null
+    private var closed = false
+    private var failed = false
+    private var status: CameraStatus? = null
+    private var frameId = 0L
+    private val updatePreview = ViewTreeObserver.OnPreDrawListener {
+        bindIfReady()
+        refreshTarget()
+        true
+    }
+    private val streamObserver = Observer<PreviewView.StreamState> { refreshTarget() }
+    private val lifecycleObserver = LifecycleEventObserver { _, event ->
+        when (event) {
+            Lifecycle.Event.ON_START -> {
+                bindIfReady()
+                refreshTarget()
+            }
+            Lifecycle.Event.ON_STOP -> {
+                unbind()
+                if (!failed) updateStatus(CameraStatus.Starting)
+            }
+            Lifecycle.Event.ON_DESTROY -> close()
+            else -> Unit
+        }
+    }
+
+    @Volatile
+    private var activeBinding = 0L
+
+    @Volatile
+    private var timestampDomain = CameraTimestampDomain.UNKNOWN
+
+    @Volatile
+    private var target: Target? = null
+
+    /** Null while the preview is unavailable; observations from a prior generation are stale. */
+    val previewGeneration: Long? get() = target?.generation
+
+    init {
+        checkMainThread()
+        preview.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        preview.scaleType = PreviewView.ScaleType.FILL_CENTER
+        owner.lifecycle.addObserver(lifecycleObserver)
+        preview.addOnAttachStateChangeListener(this)
+        preview.previewStreamState.observe(owner, streamObserver)
+        if (preview.isAttachedToWindow) onViewAttachedToWindow(preview)
+        updateStatus(CameraStatus.Starting)
+
+        val future = ProcessCameraProvider.getInstance(preview.context)
+        future.addListener({
+            if (!closed) {
+                try {
+                    provider = future.get()
+                    bindIfReady()
+                } catch (failure: Exception) {
+                    fail(failure.cause?.javaClass?.simpleName ?: failure.javaClass.simpleName)
+                }
+            }
+        }, preview.context.mainExecutor)
+    }
+
+    override fun onViewAttachedToWindow(view: View) {
+        preview.viewTreeObserver.addOnPreDrawListener(updatePreview)
+        bindIfReady()
+    }
+
+    override fun onViewDetachedFromWindow(view: View) {
+        preview.viewTreeObserver.removeOnPreDrawListener(updatePreview)
+        unbind()
+        if (!failed) updateStatus(CameraStatus.Starting)
+    }
+
+    @MainThread
+    override fun close() {
+        checkMainThread()
+        if (closed) return
+        closed = true
+        preview.removeOnAttachStateChangeListener(this)
+        if (preview.viewTreeObserver.isAlive) preview.viewTreeObserver.removeOnPreDrawListener(updatePreview)
+        preview.previewStreamState.removeObserver(streamObserver)
+        owner.lifecycle.removeObserver(lifecycleObserver)
+        unbind()
+        executor.shutdown()
+    }
+
+    private fun bindIfReady() {
+        val service = provider ?: return
+        if (closed || failed || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        val display = preview.display ?: return
+        val viewport = preview.viewPort ?: return
+        val geometry = Geometry(preview.width, preview.height, display.rotation, preview.layoutDirection)
+        if (geometry == binding?.geometry) return
+
+        unbind()
+        updateStatus(CameraStatus.Starting)
+        val cameraPreview = Preview.Builder()
+            .setTargetRotation(geometry.rotation)
+            .setTargetFrameRate(Range(30, 30))
+            .setResolutionSelector(resolution(1280, 720))
+            .build()
+        val analysis = ImageAnalysis.Builder()
+            .setTargetRotation(geometry.rotation)
+            .setResolutionSelector(resolution(640, 360))
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+            .build()
+        val bindingId = ids.incrementAndGet()
+        cameraPreview.setSurfaceProvider(preview.surfaceProvider)
+        analysis.setAnalyzer(executor) { image -> analyze(image, bindingId) }
+        val group = UseCaseGroup.Builder().setViewPort(viewport)
+            .addUseCase(cameraPreview).addUseCase(analysis).build()
+
+        try {
+            val camera = service.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group)
+            val cameraInfo = Camera2CameraInfo.from(camera.cameraInfo)
+            val source = cameraInfo.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
+            timestampDomain = if (source == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) {
+                CameraTimestampDomain.REALTIME
+            } else {
+                CameraTimestampDomain.UNKNOWN
+            }
+            val observer = Observer<CameraState> { state ->
+                if (activeBinding == bindingId && state.error != null) {
+                    target = null
+                    updateStatus(CameraStatus.Failed("Camera error ${state.error?.code}"))
+                }
+            }
+            binding = Binding(bindingId, geometry, cameraPreview, analysis, camera, observer)
+            activeBinding = bindingId
+            camera.cameraInfo.cameraState.observe(owner, observer)
+        } catch (failure: RuntimeException) {
+            analysis.clearAnalyzer()
+            service.unbind(cameraPreview, analysis)
+            fail(failure.javaClass.simpleName)
+        }
+    }
+
+    private fun refreshTarget() {
+        val current = binding
+        if (closed || failed || current == null || current.camera.cameraInfo.cameraState.value?.error != null ||
+            preview.previewStreamState.value != PreviewView.StreamState.STREAMING
+        ) {
+            target = null
+            return
+        }
+        val output = preview.outputTransform ?: run {
+            target = null
+            return
+        }
+        val previous = target
+        if (previous == null || previous.bindingId != current.id || !sameViewport(previous.output, output, current.geometry)) {
+            target = Target(current.id, ids.incrementAndGet(), current.geometry, output)
+        }
+        updateStatus(CameraStatus.Streaming)
+    }
+
+    private fun sameViewport(before: OutputTransform, after: OutputTransform, geometry: Geometry): Boolean {
+        val reference = floatArrayOf(0f, 0f, geometry.width.toFloat(), 0f, 0f, geometry.height.toFloat())
+        val updated = reference.copyOf()
+        CoordinateTransform(before, after).mapPoints(updated)
+        return reference.indices.all { abs(reference[it] - updated[it]) < 0.01f }
+    }
+
+    private fun analyze(image: ImageProxy, bindingId: Long) {
+        val arrival = SystemClock.elapsedRealtimeNanos()
+        try {
+            if (activeBinding != bindingId) return
+            val crop = image.cropRect
+            val transform = target?.takeIf { it.bindingId == bindingId }?.let { snapshot ->
+                val matrix = Matrix()
+                CoordinateTransform(sourceTransform.getOutputTransform(image), snapshot.output).transform(matrix)
+                CameraPreviewTransform(snapshot.geometry.width, snapshot.geometry.height, snapshot.generation, matrix)
+            }
+            if (activeBinding != bindingId) return
+            onFrame(
+                CameraFrame(
+                    id = ++frameId,
+                    width = image.width,
+                    height = image.height,
+                    crop = CameraCrop(crop.left, crop.top, crop.right, crop.bottom),
+                    rotationDegrees = image.imageInfo.rotationDegrees,
+                    arrivedAtNanos = arrival,
+                    capturedAtNanos = image.imageInfo.timestamp,
+                    timestampDomain = timestampDomain,
+                    planes = image.planes.map { CameraPlane(it.buffer.asReadOnlyBuffer(), it.rowStride, it.pixelStride) },
+                    preview = transform,
+                ),
+            )
+        } catch (failure: RuntimeException) {
+            preview.context.mainExecutor.execute {
+                if (activeBinding == bindingId) fail("Camera analysis failed: ${failure.javaClass.simpleName}")
+            }
+        } finally {
+            image.close()
+        }
+    }
+
+    private fun unbind() {
+        activeBinding = 0L
+        target = null
+        val bound = binding ?: return
+        binding = null
+        bound.camera.cameraInfo.cameraState.removeObserver(bound.observer)
+        bound.analysis.clearAnalyzer()
+        provider?.unbind(bound.preview, bound.analysis)
+    }
+
+    private fun fail(reason: String) {
+        failed = true
+        unbind()
+        updateStatus(CameraStatus.Failed(reason))
+    }
+
+    private fun updateStatus(next: CameraStatus) {
+        if (!closed && status != next) {
+            status = next
+            onStatus(next)
+        }
+    }
+
+    private data class Geometry(val width: Int, val height: Int, val rotation: Int, val layoutDirection: Int)
+
+    private data class Binding(
+        val id: Long,
+        val geometry: Geometry,
+        val preview: Preview,
+        val analysis: ImageAnalysis,
+        val camera: Camera,
+        val observer: Observer<CameraState>,
+    )
+
+    private data class Target(val bindingId: Long, val generation: Long, val geometry: Geometry, val output: OutputTransform)
+
+    private companion object {
+        val ids = AtomicLong()
+
+        fun checkMainThread() {
+            check(Looper.myLooper() == Looper.getMainLooper()) { "CameraSession requires the main thread" }
+        }
+
+        fun resolution(width: Int, height: Int): ResolutionSelector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(ResolutionStrategy(Size(width, height), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+            .build()
+    }
+}
