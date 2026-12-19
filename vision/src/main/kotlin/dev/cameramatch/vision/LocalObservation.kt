@@ -77,8 +77,10 @@ class LocalObservation(
     val previewToMask: PixelTransform,
     masks: List<PersonMask>,
     val crowded: Boolean = false,
+    features: List<TorsoFeature?> = emptyList(),
 ) {
     val masks = masks.toList()
+    val features = features.toList()
 
     internal fun hasValidTimes(): Boolean = sceneTimeNanos >= 0 &&
         completedAtNanos >= sceneTimeNanos && inferenceNanos in 0..(completedAtNanos - sceneTimeNanos)
@@ -179,9 +181,48 @@ fun assessReticle(
     if (!transform.isInvertible()) return ReticleResult.NO_TARGET
     if (observation.crowded || observation.masks.size > 1) return ReticleResult.AMBIGUOUS
     val mask = observation.masks.singleOrNull() ?: return ReticleResult.NO_TARGET
-    val center = transform.map(at)
-    if (!mask.contains(center)) return ReticleResult.NO_TARGET
+    return if (maskSupportsReticle(observation, mask, transform, at)) {
+        ReticleResult.VISIBLE_PERSON
+    } else {
+        ReticleResult.NO_TARGET
+    }
+}
 
+data class GroupReticleAssessment(val result: ReticleResult, val maskIndex: Int? = null)
+
+fun assessGroupReticle(
+    observation: LocalObservation?,
+    at: Point,
+    nowNanos: Long,
+    currentGeneration: Long,
+    maxAgeNanos: Long = 100_000_000L,
+): GroupReticleAssessment {
+    if (observation == null || observation.transformGeneration != currentGeneration ||
+        !observation.isFreshAt(nowNanos, maxAgeNanos)
+    ) return GroupReticleAssessment(ReticleResult.STALE)
+    if (!observation.inPreview(at)) return GroupReticleAssessment(ReticleResult.NO_TARGET)
+    val transform = observation.previewToMask
+    if (!transform.isInvertible()) return GroupReticleAssessment(ReticleResult.NO_TARGET)
+    if (observation.crowded) return GroupReticleAssessment(ReticleResult.AMBIGUOUS)
+    val center = transform.map(at)
+    val claiming = observation.masks.indices.filter { index ->
+        val mask = observation.masks[index]
+        mask.contains(center) && maskSupportsReticle(observation, mask, transform, at)
+    }
+    return when (claiming.size) {
+        0 -> GroupReticleAssessment(ReticleResult.NO_TARGET)
+        1 -> GroupReticleAssessment(ReticleResult.VISIBLE_PERSON, claiming.single())
+        else -> GroupReticleAssessment(ReticleResult.AMBIGUOUS)
+    }
+}
+
+private fun maskSupportsReticle(
+    observation: LocalObservation,
+    mask: PersonMask,
+    transform: PixelTransform,
+    at: Point,
+): Boolean {
+    if (!mask.contains(transform.map(at))) return false
     val radius = minOf(observation.previewWidth, observation.previewHeight) * 0.005
     val radiusInMask = radius * maxOf(
         hypot(transform.xx, transform.yx), hypot(transform.xy, transform.yy),
@@ -195,5 +236,5 @@ fun assessReticle(
         val point = Point(at.x + x * radius / samples, at.y + y * radius / samples)
         if (observation.inPreview(point) && mask.contains(transform.map(point))) inside++
     }
-    return if (inside * 100 >= total * 60) ReticleResult.VISIBLE_PERSON else ReticleResult.NO_TARGET
+    return inside * 100 >= total * 60
 }

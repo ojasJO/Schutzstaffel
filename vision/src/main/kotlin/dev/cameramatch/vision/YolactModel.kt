@@ -70,6 +70,23 @@ class YolactModel private constructor(private val interpreter: Interpreter) : Fr
         interpreter.runForMultipleInputsOutputs(arrayOf(input), outputs)
         val inferenceEnd = SystemClock.elapsedRealtimeNanos()
         val decoded = YolactDecoder.decode(boxValues, scoreValues, prototypeValues, coefficientValues)
+        val features = decoded.masks.map { mask ->
+            torsoFeature(mask) { mx, my ->
+                val ix = ((mx + 0.5) * InputSide / MaskSide).toInt()
+                val iy = ((my + 0.5) * InputSide / MaskSide).toInt()
+                if (ix !in 0 until InputSide || iy !in 0 until InputSide) return@torsoFeature null
+                val sx = floor(modelToAnalysis.xx * (ix + 0.5) + modelToAnalysis.xy * (iy + 0.5) + modelToAnalysis.offsetX).toInt()
+                val sy = floor(modelToAnalysis.yx * (ix + 0.5) + modelToAnalysis.yy * (iy + 0.5) + modelToAnalysis.offsetY).toInt()
+                if (sx !in frame.crop.left until frame.crop.right || sy !in frame.crop.top until frame.crop.bottom) {
+                    return@torsoFeature null
+                }
+                val offset = (iy * InputSide + ix) * 3
+                val b = (((input.get(offset).toInt() - inputZero) * inputScale)).toInt().coerceIn(0, 255)
+                val g = (((input.get(offset + 1).toInt() - inputZero) * inputScale)).toInt().coerceIn(0, 255)
+                val r = (((input.get(offset + 2).toInt() - inputZero) * inputScale)).toInt().coerceIn(0, 255)
+                (r shl 16) or (g shl 8) or b
+            }
+        }
         val sceneTime = if (frame.timestampDomain == CameraTimestampDomain.REALTIME) {
             frame.capturedAtNanos
         } else {
@@ -79,7 +96,7 @@ class YolactModel private constructor(private val interpreter: Interpreter) : Fr
             frame.id, sceneTime, SystemClock.elapsedRealtimeNanos(), inferenceEnd - inferenceStart,
             preview.generation, preview.width, preview.height,
             "${frame.crop.width}×${frame.crop.height} · ${frame.rotationDegrees}°",
-            previewToMask, decoded.masks, decoded.crowded,
+            previewToMask, decoded.masks, decoded.crowded, features,
         )
     }
 
