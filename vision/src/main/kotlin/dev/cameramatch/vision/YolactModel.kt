@@ -31,7 +31,7 @@ class YolactModel private constructor(private val interpreter: Interpreter) : Fr
     private val outputs = mutableMapOf<Int, Any>(0 to boxes, 1 to scores, 2 to prototypes, 3 to coefficients)
     private val inputScale = interpreter.getInputTensor(0).quantizationParams().scale
     private val inputZero = interpreter.getInputTensor(0).quantizationParams().zeroPoint
-    private val quantized = ByteArray(256) { (it / inputScale + inputZero).toInt().coerceIn(-128, 127).toByte() }
+    private val quantized = YolactDecoder.quantizedLookup(inputScale, inputZero)
 
     init {
         require(interpreter.inputTensorCount == 1 && interpreter.outputTensorCount == 4)
@@ -69,9 +69,7 @@ class YolactModel private constructor(private val interpreter: Interpreter) : Fr
         outputs.values.forEach { (it as ByteBuffer).rewind() }
         interpreter.runForMultipleInputsOutputs(arrayOf(input), outputs)
         val inferenceEnd = SystemClock.elapsedRealtimeNanos()
-        val candidates = people()
-        val crowded = candidates.size > MaximumMasks
-        val masks = candidates.take(MaximumMasks).map(::decodeMask)
+        val decoded = YolactDecoder.decode(boxValues, scoreValues, prototypeValues, coefficientValues)
         val sceneTime = if (frame.timestampDomain == CameraTimestampDomain.REALTIME) {
             frame.capturedAtNanos
         } else {
@@ -80,7 +78,8 @@ class YolactModel private constructor(private val interpreter: Interpreter) : Fr
         return LocalObservation(
             frame.id, sceneTime, SystemClock.elapsedRealtimeNanos(), inferenceEnd - inferenceStart,
             preview.generation, preview.width, preview.height,
-            "${frame.crop.width}×${frame.crop.height} · ${frame.rotationDegrees}°", previewToMask, masks, crowded,
+            "${frame.crop.width}×${frame.crop.height} · ${frame.rotationDegrees}°",
+            previewToMask, decoded.masks, decoded.crowded,
         )
     }
 
@@ -129,58 +128,6 @@ class YolactModel private constructor(private val interpreter: Interpreter) : Fr
         return transform
     }
 
-    private data class Detection(
-        val anchor: Int, val score: Float, val left: Float, val top: Float,
-        val right: Float, val bottom: Float,
-    ) {
-        val area get() = (right - left) * (bottom - top)
-
-        fun overlap(other: Detection): Float {
-            val w = (minOf(right, other.right) - maxOf(left, other.left)).coerceAtLeast(0f)
-            val h = (minOf(bottom, other.bottom) - maxOf(top, other.top)).coerceAtLeast(0f)
-            return w * h / (area + other.area - w * h)
-        }
-    }
-
-    private fun people(): List<Detection> {
-        val candidates = ArrayList<Detection>()
-        for (i in 0 until Anchors) {
-            val score = scoreValues[i] // COCO class 0 is person.
-            if (!score.isFinite() || score < 0.2f) continue
-            if ((1 until Classes).any { scoreValues[it * Anchors + i] > score }) continue
-            val coordinates = (0..3).map { boxValues[i * 4 + it] }
-            if (coordinates.any { !it.isFinite() }) continue
-            val (left, top, right, bottom) = coordinates.map { it.coerceIn(0f, 1f) }
-            if (right <= left || bottom <= top) continue
-            candidates.add(Detection(i, score, left, top, right, bottom))
-        }
-        candidates.sortByDescending(Detection::score)
-        val selected = ArrayList<Detection>()
-        for (candidate in candidates) {
-            if (selected.none { it.overlap(candidate) > 0.5f }) selected.add(candidate)
-            if (selected.size > MaximumMasks) break
-        }
-        return selected
-    }
-
-    private fun decodeMask(detection: Detection): PersonMask {
-        val mask = BooleanArray(MaskSide * MaskSide)
-        val coefficientOffset = detection.anchor * Coefficients
-        val left = floor(detection.left * MaskSide).toInt()
-        val right = ceil(detection.right * MaskSide).toInt()
-        val top = floor(detection.top * MaskSide).toInt()
-        val bottom = ceil(detection.bottom * MaskSide).toInt()
-        for (y in top until bottom) for (x in left until right) {
-            val pixel = y * MaskSide + x
-            var logit = 0f
-            for (channel in 0 until Coefficients) {
-                logit += prototypeValues[pixel * Coefficients + channel] * coefficientValues[coefficientOffset + channel]
-            }
-            mask[pixel] = logit > 0f
-        }
-        return PersonMask(MaskSide, MaskSide, mask, detection.score)
-    }
-
     @Synchronized
     override fun close() = interpreter.close()
 
@@ -188,12 +135,11 @@ class YolactModel private constructor(private val interpreter: Interpreter) : Fr
         private const val ModelPath = "models/yolact-edge.tflite"
         private const val ModelDigest = "da7fa76f1b4a510581b9c7e99217f2fb751dd2c99cc540e2831d63cd02a123e4"
         private const val ModelBytes = 8_752_416
-        private const val InputSide = 550
-        private const val MaskSide = 138
-        private const val Anchors = 19_248
-        private const val Classes = 80
-        private const val Coefficients = 32
-        private const val MaximumMasks = 8
+        private const val InputSide = YolactDecoder.InputSide
+        private const val MaskSide = YolactDecoder.MaskSide
+        private const val Anchors = YolactDecoder.Anchors
+        private const val Classes = YolactDecoder.Classes
+        private const val Coefficients = YolactDecoder.Coefficients
 
         private fun allocate(size: Int) = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
 
