@@ -33,6 +33,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
@@ -42,9 +43,12 @@ class CameraSession @MainThread constructor(
     private val preview: PreviewView,
     private val owner: LifecycleOwner,
     private val onStatus: (CameraStatus) -> Unit,
+    // The owner closes a supplied worker after releasing thread-affine GPU resources.
+    analysisWorker: ExecutorService? = null,
     private val onFrame: (CameraFrame) -> Unit,
 ) : AutoCloseable, View.OnAttachStateChangeListener {
-    private val executor = Executors.newSingleThreadExecutor()
+    private val ownsExecutor = analysisWorker == null
+    private val executor = analysisWorker ?: Executors.newSingleThreadExecutor()
     private val sourceTransform = ImageProxyTransformFactory()
     private var provider: ProcessCameraProvider? = null
     private var binding: Binding? = null
@@ -129,7 +133,7 @@ class CameraSession @MainThread constructor(
         preview.previewStreamState.removeObserver(streamObserver)
         owner.lifecycle.removeObserver(lifecycleObserver)
         unbind()
-        executor.shutdown()
+        if (ownsExecutor) executor.shutdown()
     }
 
     private fun bindIfReady() {

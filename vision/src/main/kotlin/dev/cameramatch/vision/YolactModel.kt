@@ -1,11 +1,14 @@
 package dev.cameramatch.vision
 
 import android.content.res.AssetManager
+import android.os.Build
 import android.os.SystemClock
+import dev.cameramatch.camera.CameraCrop
 import dev.cameramatch.camera.CameraFrame
 import dev.cameramatch.camera.CameraTimestampDomain
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
+import org.tensorflow.lite.gpu.GpuDelegate
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -18,7 +21,11 @@ interface FrameObserver : AutoCloseable {
     fun observe(frame: CameraFrame): LocalObservation?
 }
 
-class YolactModel private constructor(private val interpreter: Interpreter) : FrameObserver {
+class YolactModel private constructor(
+    private val interpreter: Interpreter,
+    private val gpu: GpuDelegate?,
+) : FrameObserver {
+    val backend = if (gpu == null) "CPU" else "GPU"
     private val input = allocate(InputSide * InputSide * 3)
     private val boxes = allocate(Anchors * 4 * Float.SIZE_BYTES)
     private val scores = allocate(Classes * Anchors * Float.SIZE_BYTES)
@@ -32,6 +39,15 @@ class YolactModel private constructor(private val interpreter: Interpreter) : Fr
     private val inputScale = interpreter.getInputTensor(0).quantizationParams().scale
     private val inputZero = interpreter.getInputTensor(0).quantizationParams().zeroPoint
     private val quantized = YolactDecoder.quantizedLookup(inputScale, inputZero)
+    // Keep letterbox pixels across frames. Bulk upload avoids three direct-buffer calls per pixel.
+    private val packed = ByteArray(input.capacity())
+    private var previousTransform: PixelTransform? = null
+    private var previousCrop: CameraCrop? = null
+    private val pixels = IntArray(InputSide * InputSide)
+    private val sourceXs = IntArray(pixels.size)
+    private val sourceYs = IntArray(pixels.size)
+    private var samples = 0
+    private val planeBytes = Array(3) { ByteArray(0) }
 
     init {
         require(interpreter.inputTensorCount == 1 && interpreter.outputTensorCount == 4)
@@ -118,7 +134,38 @@ class YolactModel private constructor(private val interpreter: Interpreter) : Fr
         }
         val transform = modelToRotated.then(rotatedToAnalysis)
         val (luma, cb, cr) = frame.planes
+        if (previousTransform != transform || previousCrop != crop) rebuildSamples(transform, crop)
+        // Copy each plane within the frame lease. No direct-buffer calls in the pixel loop.
+        for (i in 0..2) {
+            val buffer = frame.planes[i].buffer.duplicate()
+            buffer.rewind()
+            if (planeBytes[i].size != buffer.limit()) planeBytes[i] = ByteArray(buffer.limit())
+            buffer.get(planeBytes[i])
+        }
+        val (yBytes, uBytes, vBytes) = planeBytes
+        for (i in 0 until samples) {
+            val sx = sourceXs[i]
+            val sy = sourceYs[i]
+            val offset = pixels[i]
+            val yy = (yBytes[sy * luma.rowStride + sx * luma.pixelStride].toInt() and 255) - 16
+            val u = (uBytes[(sy / 2) * cb.rowStride + (sx / 2) * cb.pixelStride].toInt() and 255) - 128
+            val v = (vBytes[(sy / 2) * cr.rowStride + (sx / 2) * cr.pixelStride].toInt() and 255) - 128
+            // Limited-range BT.601 in the pinned model's BGR channel order.
+            val l = 298 * yy.coerceAtLeast(0)
+            packed[offset] = quantized[((l + 516 * u + 128) shr 8).coerceIn(0, 255)]
+            packed[offset + 1] = quantized[((l - 100 * u - 208 * v + 128) shr 8).coerceIn(0, 255)]
+            packed[offset + 2] = quantized[((l + 409 * v + 128) shr 8).coerceIn(0, 255)]
+        }
         input.clear()
+        input.put(packed)
+        input.rewind()
+        return transform
+    }
+
+    private fun rebuildSamples(transform: PixelTransform, crop: CameraCrop) {
+        packed.fill(quantized[114])
+        samples = 0
+        var offset = 0
         for (y in 0 until InputSide) {
             var sourceX = transform.xx * 0.5 + transform.xy * (y + 0.5) + transform.offsetX
             var sourceY = transform.yx * 0.5 + transform.yy * (y + 0.5) + transform.offsetY
@@ -126,27 +173,28 @@ class YolactModel private constructor(private val interpreter: Interpreter) : Fr
                 val sx = floor(sourceX).toInt()
                 val sy = floor(sourceY).toInt()
                 if (sx in crop.left until crop.right && sy in crop.top until crop.bottom) {
-                    val yy = (luma.buffer.get(sy * luma.rowStride + sx * luma.pixelStride).toInt() and 255) - 16
-                    val u = (cb.buffer.get((sy / 2) * cb.rowStride + (sx / 2) * cb.pixelStride).toInt() and 255) - 128
-                    val v = (cr.buffer.get((sy / 2) * cr.rowStride + (sx / 2) * cr.pixelStride).toInt() and 255) - 128
-                    // YUV_420_888 inputs on the reference path use limited-range BT.601.
-                    val l = 298 * yy.coerceAtLeast(0)
-                    input.put(quantized[((l + 516 * u + 128) shr 8).coerceIn(0, 255)])
-                    input.put(quantized[((l - 100 * u - 208 * v + 128) shr 8).coerceIn(0, 255)])
-                    input.put(quantized[((l + 409 * v + 128) shr 8).coerceIn(0, 255)])
-                } else {
-                    repeat(3) { input.put(quantized[114]) }
+                    pixels[samples] = offset
+                    sourceXs[samples] = sx
+                    sourceYs[samples] = sy
+                    samples++
                 }
+                offset += 3
                 sourceX += transform.xx
                 sourceY += transform.yx
             }
         }
-        input.rewind()
-        return transform
+        previousTransform = transform
+        previousCrop = crop
     }
 
     @Synchronized
-    override fun close() = interpreter.close()
+    override fun close() {
+        try {
+            interpreter.close()
+        } finally {
+            gpu?.close()
+        }
+    }
 
     companion object {
         private const val ModelPath = "models/yolact-edge.tflite"
@@ -160,7 +208,7 @@ class YolactModel private constructor(private val interpreter: Interpreter) : Fr
 
         private fun allocate(size: Int) = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
 
-        /** Read, verify and warm once on a worker before allowing ready. */
+        /** Open, observe and close on the same single-threaded worker. */
         fun open(assets: AssetManager): YolactModel {
             val manifest = Properties().apply {
                 assets.open("models/yolact-edge.properties").use { load(it) }
@@ -171,15 +219,36 @@ class YolactModel private constructor(private val interpreter: Interpreter) : Fr
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             require(digest == ModelDigest) { "Camera model checksum mismatch" }
             val model = allocate(bytes.size).apply { put(bytes); rewind() }
-            val interpreter = Interpreter(model, Interpreter.Options().setNumThreads(2).setUseXNNPACK(true))
+            // Only opt in the device profile measured against the desktop reference.
+            if (Build.MODEL == "SM-M556B" && Build.VERSION.SDK_INT == 36) {
+                try {
+                    return warm(model, GpuDelegate())
+                } catch (_: RuntimeException) {
+                    model.rewind()
+                } catch (_: LinkageError) {
+                    model.rewind()
+                }
+            }
+            return warm(model, null)
+        }
+
+        private fun warm(model: ByteBuffer, gpu: GpuDelegate?): YolactModel {
+            var runtime: Interpreter? = null
             try {
-                return YolactModel(interpreter).apply {
+                val options = Interpreter.Options().setNumThreads(if (gpu == null) 2 else 4).setUseXNNPACK(true)
+                if (gpu != null) options.addDelegate(gpu)
+                runtime = Interpreter(model, options)
+                return YolactModel(runtime, gpu).apply {
                     repeat(input.capacity()) { input.put(quantized[114]) }
                     input.rewind()
                     interpreter.runForMultipleInputsOutputs(arrayOf(input), outputs)
                 }
             } catch (failure: Throwable) {
-                interpreter.close()
+                try {
+                    runtime?.close()
+                } finally {
+                    gpu?.close()
+                }
                 throw failure
             }
         }

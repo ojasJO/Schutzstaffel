@@ -57,8 +57,13 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
         val worker = Executors.newSingleThreadExecutor()
         val model = AtomicReference<YolactModel>()
         var disposed = false
-        val camera = CameraSession(preview, activity, { status = it }) { frame ->
-            val output = model.get()?.observe(frame)
+        val camera = CameraSession(preview, activity, { status = it }, worker) { frame ->
+            val engine = model.get()
+            val output = engine?.observe(frame)
+            if (BuildConfig.DEBUG && output != null) {
+                val ageMs = (SystemClock.elapsedRealtimeNanos() - output.sceneTimeNanos) / 1_000_000
+                android.util.Log.d("CameraTiming", "${engine.backend} age=$ageMs inference=${output.inferenceNanos / 1_000_000}")
+            }
             if (output != null) activity.mainExecutor.execute {
                 if (!disposed) observation = output
             }
