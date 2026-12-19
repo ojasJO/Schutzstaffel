@@ -23,12 +23,19 @@ This is a test build. Camera timing and full matches still need verification on 
 1. On a computer with JDK 21 and Android SDK 36, run `.\gradlew.bat :app:assembleDebug` from the repository root (macOS/Linux users can run `./gradlew :app:assembleDebug`). The first build needs internet access.
 2. Copy `app/build/outputs/apk/debug/app-debug.apk` to both phones. Open it in Files, allow installation from that source if prompted, install, then turn that permission back off. Alternatively, connect one authorized USB debugging device at a time and run `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 3. Connect both phones to the same Wi-Fi network with device-to-device traffic allowed. Internet access is unnecessary for LAN play. Open the app, allow camera access for aiming and QR scanning, and hold the phones sideways.
-4. In the LAN controls, the host taps **Create**, then **Share invitation**. The second player taps **Scan QR** or pastes the host's invitation into **Verified invitation**, then taps **Join** if prompted. **Find rooms** can locate a host but still requires their invitation.
-5. Once both players appear, the host taps **Start calibration**. Follow the prompts with the other player visible. During play, center the crosshair on the other player, hold fire for repeated shots and reload as needed. Keep the host app open. At results the host can choose **Rematch**.
+4. Open **Local play** on both phones. The host taps **Create**, then **Share invitation**. The second player taps **Scan QR** or pastes the host's invitation into **Verified invitation**, then taps **Join** if prompted. **Find rooms** can locate a host but still requires their invitation. The host taps **Admit** if a join request appears.
+5. Select **Duel** and the round length. Both players tap **Ready** once their cameras and local models are ready. The host taps **Start calibration**. Each player centers the crosshair on the other player and taps **Confirm calibration** when enabled.
+6. During play, center the crosshair on the other player, hold fire for repeated shots and reload as needed. Keep the host app open. At results the host can choose **Rematch**.
 
 If discovery fails, try a fresh invitation directly. If that also fails, check for guest Wi-Fi or client isolation and switch networks. If the preview is blank, check camera permission in Android app settings.
 
-For online testing, follow the [dedicated server setup](dedicated/README.md). Enter the same server host and port on both phones. One player selects **Create** and shares the room code. The other enters it and selects **Join**.
+If calibration stays disabled, open **Camera check** in good light. In debug builds, check the mask outline and frame age. Observations older than 100 ms cannot qualify even when the preview looks smooth. A slower device may be unable to play with the current model.
+
+For online testing, follow the [dedicated server setup and container instructions](dedicated/README.md). Start the server on a reachable address with a trusted TLS certificate. In **Internet play**, enter the certificate hostname and server port (default 8443) on both phones. One player selects **Create** and shares the room code privately. The other enters it and selects **Join**. Continue from the lobby as above.
+
+The app uses network access for room connections and Wi-Fi state for routing. For a hotspot, enable it in the phone's system settings and connect the second phone before opening Local play. The LAN library declares nearby Wi-Fi access for hotspot control. A shared router is sufficient for a duel.
+
+See the [build and verification report](DELIVERY.md) for package paths, dependencies and audit scope.
 
 ### Physical device checks still required
 
