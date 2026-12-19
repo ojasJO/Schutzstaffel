@@ -45,6 +45,7 @@ def audit(apk, aapt):
             dex_count += 1
             for marker in (b"FakeVision", b"FakeDetector", b"DebugTarget", b"selectDebugTarget",
                            b"TrustAllCerts", b"InsecureTrustManager", b"FirebaseModelDownloader",
+                           b"org/bouncycastle/est/jcajce/JcaJceUtils",
                            b"com/google/android/gms/tflite"):
                 if marker in data:
                     raise ValueError(f"Review {marker.decode()} in {name}")
