@@ -19,6 +19,11 @@ import dev.cameramatch.transport.RoomLink
 import dev.cameramatch.transport.RoomTls
 import dev.cameramatch.transport.TlsRoomLink
 import dev.cameramatch.transport.TlsRoomListener
+import dev.cameramatch.vision.EnrollmentSample
+import dev.cameramatch.vision.GroupCalibration
+import dev.cameramatch.vision.LocalObservation
+import dev.cameramatch.vision.Point
+import dev.cameramatch.vision.TorsoView
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -45,8 +50,11 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     private var pending: Map<Long, Long> = emptyMap()
     private var acknowledged: Map<Long, Long> = emptyMap()
     private var resetSequenceOnSnapshot = false
+    private val groupGallery = GroupSessionBridge()
 
     var welcome: Welcome? by mutableStateOf(null)
+        private set
+    var groupCalibration: GroupCalibration? by mutableStateOf(null)
         private set
     var snapshot: Snapshot? by mutableStateOf(null)
         private set
@@ -74,6 +82,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         private set
 
     val player: PlayerState? get() = snapshot?.playersList?.firstOrNull { it.slot == welcome?.slot }
+    val qualifiedGroups: List<GroupCapability> get() = welcome?.qualifiedGroupsList.orEmpty()
     val displayAmmo: Int get() = ((player?.ammo ?: 0) - pending.size).coerceAtLeast(0)
     val connected: Boolean get() = link != null && !disconnected && active
 
@@ -222,6 +231,8 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         when (message.bodyCase) {
             ServerEnvelope.BodyCase.WELCOME -> {
                 resetSequenceOnSnapshot = true
+                groupGallery.clear()
+                groupCalibration = null
                 welcome = message.welcome
                 disconnected = false
                 connecting = false
@@ -261,6 +272,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
                     acknowledged = acknowledged.filterKeys { it in pending }
                 }
                 snapshot = fresh
+                groupCalibration = groupGallery.sync(fresh, welcome?.slot ?: 0)
             }
             ServerEnvelope.BodyCase.COMMAND_RESULT -> {
                 val ack = message.commandResult
@@ -298,6 +310,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
                     RejectionReason.REJECTION_REASON_ROOM_NOT_FOUND -> "Room not found."
                     RejectionReason.REJECTION_REASON_ROOM_FULL -> "The room is full or the match has started."
                     RejectionReason.REJECTION_REASON_UNAUTHENTICATED -> "Room recovery is no longer available."
+                    RejectionReason.REJECTION_REASON_GROUP_UNQUALIFIED -> "Group play is not enabled for this room yet."
                     else -> "The host rejected the request."
                 }
                 if (welcome == null || disconnected) {
@@ -320,6 +333,11 @@ internal class MatchController(private val context: Context) : AutoCloseable {
             .setRules(state.rules.toBuilder().setDurationMs(milliseconds)))
     }
 
+    fun configureRoom(rules: Rules, teams: List<TeamAssignment> = emptyList()) = control { state ->
+        setConfigureRoom(ConfigureRoom.newBuilder().setRosterRevision(state.rosterRevision)
+            .setRules(rules).addAllTeams(teams))
+    }
+
     fun start() = control { state ->
         setStartCalibration(StartCalibration.newBuilder().setRosterRevision(state.rosterRevision))
     }
@@ -327,6 +345,45 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     fun calibrate() = control { state ->
         setCalibrationStatus(CalibrationStatus.newBuilder().setRosterRevision(state.rosterRevision)
             .setStage(state.calibrationStage).setResult(CalibrationResult.CALIBRATION_RESULT_READY))
+    }
+
+    fun reportGroupCalibration() = control { state ->
+        val status = groupCalibration
+        val builder = CalibrationStatus.newBuilder()
+            .setRosterRevision(state.rosterRevision)
+            .setStage(state.calibrationStage)
+        val subjectReady = status != null && state.hasCalibrationSubject() && state.calibrationSubject !in status.missingSlots
+        if (status != null && status.conflictingSlots.isNotEmpty()) {
+            builder.setResult(CalibrationResult.CALIBRATION_RESULT_CONFLICT)
+                .addAllConflictingSlots(status.conflictingSlots.sorted())
+        } else {
+            builder.setResult(if (subjectReady) CalibrationResult.CALIBRATION_RESULT_READY else CalibrationResult.CALIBRATION_RESULT_RETRY)
+        }
+        setCalibrationStatus(builder)
+    }
+
+    fun enrollGroupSample(
+        observation: LocalObservation,
+        center: Point,
+        nowNanos: Long,
+        generation: Long,
+        view: TorsoView,
+        sample: EnrollmentSample,
+    ): GroupCalibration? {
+        val state = snapshot ?: return null
+        val updated = groupGallery.enrollSample(state, observation, center, nowNanos, generation, view, sample)
+        if (updated != null) groupCalibration = updated
+        return updated
+    }
+
+    fun attributeGroupTarget(
+        observation: LocalObservation,
+        center: Point,
+        nowNanos: Long,
+        generation: Long,
+    ): PlayerState? {
+        val state = snapshot ?: return null
+        return groupGallery.attributeTarget(state, observation, center, nowNanos, generation)
     }
 
     fun rematch() = control { state -> setRematch(Rematch.newBuilder().setPreviousMatchId(state.matchId)) }
@@ -437,6 +494,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        groupGallery.clear()
         stopDiscovery()
         val current = link
         val host = hosting

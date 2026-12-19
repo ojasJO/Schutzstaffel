@@ -40,12 +40,17 @@ import dev.cameramatch.camera.CameraStatus
 import dev.cameramatch.lan.LanInvitation
 import dev.cameramatch.lan.LanQr
 import dev.cameramatch.presentation.WeaponLayer
+import dev.cameramatch.protocol.MatchMode
 import dev.cameramatch.protocol.RoomPhase
+import dev.cameramatch.protocol.TeamAssignment
+import dev.cameramatch.vision.EnrollmentSample
 import dev.cameramatch.vision.LocalObservation
 import dev.cameramatch.vision.ObservationRing
 import dev.cameramatch.vision.Point
 import dev.cameramatch.vision.ReticleResult
+import dev.cameramatch.vision.TorsoView
 import dev.cameramatch.vision.YolactModel
+import dev.cameramatch.vision.assessGroupReticle
 import dev.cameramatch.vision.assessReticle
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
@@ -111,8 +116,12 @@ internal fun MatchScreen(
 
     val current = frames.select(SystemClock.elapsedRealtimeNanos(), generation)
     val center = observation?.let { Point(it.previewWidth / 2.0, it.previewHeight / 2.0) }
-    val evaluated = if (center == null || generation == null) ReticleResult.STALE
-    else assessReticle(current, center, SystemClock.elapsedRealtimeNanos(), checkNotNull(generation))
+    val groupMode = state != null && state.rules.mode != MatchMode.MATCH_MODE_DUEL
+    val evaluated = when {
+        center == null || generation == null -> ReticleResult.STALE
+        groupMode -> assessGroupReticle(current, center, SystemClock.elapsedRealtimeNanos(), checkNotNull(generation)).result
+        else -> assessReticle(current, center, SystemClock.elapsedRealtimeNanos(), checkNotNull(generation))
+    }
 
     if (scanning && permission == CameraPermission.Granted && client.welcome == null) {
         Box(Modifier.fillMaxSize()) {
@@ -143,14 +152,25 @@ internal fun MatchScreen(
                 val lastFresh = lastFreshMs != Long.MIN_VALUE && now - lastFreshMs <= 700
                 val firingAllowed = foreground && focused && client.connected && phase == RoomPhase.ROOM_PHASE_ACTIVE &&
                     !state.hasPausedAtMs() && own.health > 0 && lastFresh && !menu && modelFailure == null
-                val opponent = state.playersList.singleOrNull { it.slot != own.slot && !it.departed }
-                val protected = opponent?.hasProtectedUntilMs() == true && opponent.protectedUntilMs > authorityNow
+                val opponent = if (groupMode && current != null && generation != null) {
+                    client.attributeGroupTarget(current, checkNotNull(center), SystemClock.elapsedRealtimeNanos(), checkNotNull(generation))
+                } else {
+                    state.playersList.singleOrNull { it.slot != own.slot && !it.departed }
+                }
+                val friendlyTarget = state.rules.mode == MatchMode.MATCH_MODE_TEAMS &&
+                    opponent != null && opponent.hasTeam() && own.hasTeam() && opponent.team == own.team
+                val protected = friendlyTarget ||
+                    (opponent?.hasProtectedUntilMs() == true && opponent.protectedUntilMs > authorityNow)
                 val shoot = {
                     val latest = frames.select(SystemClock.elapsedRealtimeNanos(), generation)
-                    val candidate = if (latest != null && center != null && generation != null &&
-                        assessReticle(latest, center, SystemClock.elapsedRealtimeNanos(), checkNotNull(generation)) ==
-                        ReticleResult.VISIBLE_PERSON
-                    ) opponent else null
+                    val candidate = if (latest != null && center != null && generation != null) {
+                        val evalNow = SystemClock.elapsedRealtimeNanos()
+                        val gen = checkNotNull(generation)
+                        if (groupMode) client.attributeGroupTarget(latest, center, evalNow, gen)
+                        else if (assessReticle(latest, center, evalNow, gen) == ReticleResult.VISIBLE_PERSON) {
+                            state.playersList.singleOrNull { it.slot != own.slot && !it.departed }
+                        } else null
+                    } else null
                     client.shoot(candidate)
                 }
                 val hitEvent = if (client.damageEvent?.shooterSlot == own.slot) client.hitEventId else 0L
@@ -231,7 +251,8 @@ internal fun MatchScreen(
                             RoomPhase.ROOM_PHASE_LOBBY, RoomPhase.ROOM_PHASE_CALIBRATION -> {
                                 Text(if (phase == RoomPhase.ROOM_PHASE_LOBBY) "Lobby" else "Calibration",
                                     style = MaterialTheme.typography.headlineSmall)
-                                Text("You are Player ${own?.slot ?: client.welcome?.slot}. ${state.playersCount}/2 players joined.")
+                                val expectedRoster = if (state.rules.mode == MatchMode.MATCH_MODE_DUEL) "2" else "3–8"
+                                Text("You are Player ${own?.slot ?: client.welcome?.slot}. ${state.playersCount}/$expectedRoster players joined.")
                                 if (phase == RoomPhase.ROOM_PHASE_LOBBY) {
                                     client.invitation?.let { InviteDisplay(it) }
                                     client.welcome?.takeIf { it.hasRoomLocator() }?.let { Text("Room code ${it.roomLocator}") }
@@ -240,6 +261,31 @@ internal fun MatchScreen(
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Button(onClick = { client.approve(true) }) { Text("Admit") }
                                             OutlinedButton(onClick = { client.approve(false) }) { Text("Deny") }
+                                        }
+                                    }
+                                    if (owner && client.qualifiedGroups.isNotEmpty()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            FilterChip(
+                                                selected = state.rules.mode == MatchMode.MATCH_MODE_DUEL,
+                                                onClick = {
+                                                    client.configureRoom(state.rules.toBuilder().setMode(MatchMode.MATCH_MODE_DUEL).build())
+                                                },
+                                                label = { Text("Duel") },
+                                            )
+                                            for (mode in client.qualifiedGroups.map { it.mode }.distinct()) {
+                                                FilterChip(
+                                                    selected = state.rules.mode == mode,
+                                                    onClick = {
+                                                        val teams = if (mode == MatchMode.MATCH_MODE_TEAMS) {
+                                                            state.playersList.sortedBy { it.slot }.mapIndexed { index, member ->
+                                                                TeamAssignment.newBuilder().setSlot(member.slot).setTeam(index % 2 + 1).build()
+                                                            }
+                                                        } else emptyList()
+                                                        client.configureRoom(state.rules.toBuilder().setMode(mode).build(), teams)
+                                                    },
+                                                    label = { Text(if (mode == MatchMode.MATCH_MODE_TEAMS) "Teams" else "FFA") },
+                                                )
+                                            }
                                         }
                                     }
                                     if (owner) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -254,22 +300,81 @@ internal fun MatchScreen(
                                 else {
                                     Text(modelFailure ?: if (current == null) "Waiting for a usable camera frame." else "Camera and local model ready.")
                                     if (phase == RoomPhase.ROOM_PHASE_CALIBRATION) {
-                                        Text("Use a clear, private area with both players. Check that you can see the other player under the crosshair.")
-                                        Button(onClick = client::calibrate, enabled = evaluated == ReticleResult.VISIBLE_PERSON && own?.calibrated != true) {
-                                            Text(if (own?.calibrated == true) "Calibrated" else "Confirm calibration")
+                                        if (!groupMode) {
+                                            Text("Use a clear, private area with both players. Check that you can see the other player under the crosshair.")
+                                            Button(onClick = client::calibrate, enabled = evaluated == ReticleResult.VISIBLE_PERSON && own?.calibrated != true) {
+                                                Text(if (own?.calibrated == true) "Calibrated" else "Confirm calibration")
+                                            }
+                                        } else {
+                                            val subjectSlot = if (state.hasCalibrationSubject()) state.calibrationSubject else 0
+                                            Text("Stage ${state.calibrationStage}: Player $subjectSlot")
+                                            if (subjectSlot == own?.slot) {
+                                                Text("Step into the clear area while other players scan your outfit.")
+                                            } else {
+                                                val gallery = client.groupCalibration
+                                                val stageSamples = remember(state.rosterRevision, state.calibrationStage, subjectSlot) {
+                                                    mutableStateMapOf<TorsoView, Int>()
+                                                }
+                                                val canSample = current != null && center != null && generation != null &&
+                                                    assessReticle(current, center, SystemClock.elapsedRealtimeNanos(), checkNotNull(generation)) == ReticleResult.VISIBLE_PERSON
+                                                Text("Point at Player $subjectSlot and tap Front, Side, and Back twice (train + check).")
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    for (view in TorsoView.entries) {
+                                                        val count = stageSamples[view] ?: 0
+                                                        OutlinedButton(
+                                                            enabled = canSample,
+                                                            onClick = {
+                                                                val latest = current ?: return@OutlinedButton
+                                                                val pt = center ?: return@OutlinedButton
+                                                                val gen = generation ?: return@OutlinedButton
+                                                                val kind = if (count % 2 == 0) EnrollmentSample.TRAIN else EnrollmentSample.HELD_OUT
+                                                                if (client.enrollGroupSample(latest, pt, SystemClock.elapsedRealtimeNanos(), gen, view, kind) != null) {
+                                                                    stageSamples[view] = count + 1
+                                                                }
+                                                            },
+                                                        ) { Text("${view.name.lowercase().replaceFirstChar { it.uppercase() }} ($count/2)") }
+                                                    }
+                                                }
+                                                if (gallery != null && gallery.conflictingSlots.isNotEmpty()) {
+                                                    Text("Similar outfits detected for slots: ${gallery.conflictingSlots.sorted().joinToString()}")
+                                                }
+                                                Button(
+                                                    onClick = client::reportGroupCalibration,
+                                                    enabled = own?.calibrated != true && gallery != null &&
+                                                        (subjectSlot !in gallery.missingSlots || gallery.conflictingSlots.isNotEmpty()),
+                                                ) {
+                                                    Text(when {
+                                                        own?.calibrated == true -> "Calibrated"
+                                                        gallery?.conflictingSlots?.isNotEmpty() == true -> "Report conflict"
+                                                        else -> "Confirm stage"
+                                                    })
+                                                }
+                                            }
                                         }
                                     } else {
                                         Button(onClick = { client.setReady(own?.ready != true) },
                                             enabled = own?.ready == true || current != null && modelFailure == null) {
                                             Text(if (own?.ready == true) "Cancel ready" else "Ready")
                                         }
-                                        if (owner) Button(onClick = client::start,
-                                            enabled = state.playersCount == 2 && state.playersList.all { it.ready }) { Text("Start calibration") }
+                                        val canStart = state.playersList.all { it.ready } && when (state.rules.mode) {
+                                            MatchMode.MATCH_MODE_DUEL -> state.playersCount == 2
+                                            MatchMode.MATCH_MODE_FREE_FOR_ALL -> client.qualifiedGroups.any {
+                                                it.mode == MatchMode.MATCH_MODE_FREE_FOR_ALL && it.playerCount == state.playersCount
+                                            }
+                                            MatchMode.MATCH_MODE_TEAMS -> client.qualifiedGroups.any {
+                                                it.mode == MatchMode.MATCH_MODE_TEAMS && it.playerCount == state.playersCount
+                                            } && state.playersList.count { it.team == 1 } == state.playersCount / 2
+                                            else -> false
+                                        }
+                                        if (owner) Button(onClick = client::start, enabled = canStart) { Text("Start calibration") }
                                     }
                                 }
                             }
                             RoomPhase.ROOM_PHASE_RESULTS -> {
                                 Text("Results", style = MaterialTheme.typography.headlineSmall)
+                                if (state.rules.mode == MatchMode.MATCH_MODE_TEAMS && state.teamScoresCount > 0) {
+                                    Text(state.teamScoresList.joinToString(" · ") { "Team ${it.team}: ${it.eliminations}" })
+                                }
                                 val winners = client.endReport?.winningSlotsList.orEmpty()
                                 if (winners.size == 1) Text("Player ${winners.first()} wins") else if (winners.size > 1) Text("Draw")
                                 for (entry in state.playersList.sortedByDescending { it.eliminations }) {
