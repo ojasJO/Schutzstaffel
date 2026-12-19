@@ -33,11 +33,13 @@ data class RoomUpdate(val state: RoomState, val events: List<GameEvent>)
 
 data class CommandRequest(val matchId: Long, val sequence: Long, val command: Command)
 enum class CommandStatus { PROCESSED, INVALID_SESSION, STALE_MATCH, INVALID_SEQUENCE, FORGOTTEN_SEQUENCE }
+enum class CommandGuardRejection { GROUP_UNQUALIFIED }
 data class CommandResponse(
     val sequence: Long,
     val status: CommandStatus,
     val reply: Reply?,
     val revision: Long,
+    val guardRejection: CommandGuardRejection? = null,
 )
 
 /** One writer for both hosting modes. Worker callbacks must immediately enqueue their output. */
@@ -46,6 +48,8 @@ class RoomAuthority(
     private val clock: AuthorityClock = AuthorityClock.monotonic(),
     private val onUpdate: (RoomUpdate) -> Unit = {},
     private val capacity: Int = 128,
+    private val canJoin: (RoomState) -> Boolean = { true },
+    private val guardCommand: (RoomState, Int, Command) -> CommandGuardRejection? = { _, _, _ -> null },
 ) : AutoCloseable {
     private val monitor = Object()
     private val mailbox = ArrayDeque<Work>()
@@ -70,6 +74,7 @@ class RoomAuthority(
 
     fun join(): CompletableFuture<SessionWelcome?> = submit { at ->
         reduce(RoomInput.Tick, at)
+        if (!canJoin(state)) return@submit null
         val slot = (1..8).firstOrNull { it !in state.players } ?: return@submit null
         reduce(RoomInput.Join(slot), at)
         if (slot !in state.players) return@submit null
@@ -96,8 +101,11 @@ class RoomAuthority(
         if (request.sequence <= session.highWater) return@submit denied(CommandStatus.FORGOTTEN_SEQUENCE)
         if (request.sequence - session.highWater != 1L) return@submit denied(CommandStatus.INVALID_SEQUENCE)
 
-        val reply = reduce(RoomInput.Action(handle.slot, request.command), at)
-        val acknowledgement = CommandResponse(request.sequence, CommandStatus.PROCESSED, reply, state.revision)
+        val guardRejection = guardCommand(state, handle.slot, request.command)
+        val reply = if (guardRejection == null) reduce(RoomInput.Action(handle.slot, request.command), at) else null
+        val acknowledgement = CommandResponse(
+            request.sequence, CommandStatus.PROCESSED, reply, state.revision, guardRejection,
+        )
         session.highWater = request.sequence
         session.acknowledgements[request.sequence] = acknowledgement
         if (session.acknowledgements.size > 64) session.acknowledgements.entries.iterator().apply { next(); remove() }

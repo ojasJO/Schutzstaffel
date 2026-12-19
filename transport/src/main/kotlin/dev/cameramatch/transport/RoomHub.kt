@@ -2,6 +2,7 @@ package dev.cameramatch.transport
 
 import com.google.protobuf.ByteString
 import dev.cameramatch.authority.AuthorityClock
+import dev.cameramatch.authority.CommandGuardRejection
 import dev.cameramatch.authority.CommandRequest
 import dev.cameramatch.authority.CommandStatus
 import dev.cameramatch.authority.RoomAuthority
@@ -26,6 +27,16 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
+data class QualifiedGroup(val mode: Mode, val playerCount: Int) {
+    init {
+        when (mode) {
+            Mode.DUEL -> require(playerCount == 2) { "Duel requires 2 players" }
+            Mode.FREE_FOR_ALL -> require(playerCount in 3..8) { "Free-for-all requires 3 to 8 players" }
+            Mode.TEAM -> require(playerCount in 4..8 && playerCount % 2 == 0) { "Team mode requires 4, 6, or 8 players" }
+        }
+    }
+}
+
 /** Common protocol boundary for the phone's in-process client and both TLS listeners. */
 class RoomHub(
     private val hosting: Hosting,
@@ -33,6 +44,7 @@ class RoomHub(
     private val idleRoomMs: Long = 180_000,
     private val resultsRoomMs: Long = 60_000,
     private val clock: AuthorityClock = AuthorityClock.monotonic(),
+    private val qualifiedGroups: Set<QualifiedGroup> = emptySet(),
 ) : AutoCloseable {
     data class LanRoom(val id: String, val invitation: String, val expiresAtEpochSeconds: Long)
 
@@ -57,7 +69,13 @@ class RoomHub(
         @Volatile var lastActivity = clock.nowMs()
         @Volatile var phaseSince = lastActivity
         @Volatile var publishedPhase = Phase.LOBBY
-        val authority = RoomAuthority(RoomState(rules = rules, hosting = hosting), clock, ::publish)
+        val authority = RoomAuthority(
+            initial = RoomState(rules = rules, hosting = hosting),
+            clock = clock,
+            onUpdate = ::publish,
+            canJoin = { state -> state.phase == Phase.LOBBY && state.players.size < maxPlayersFor(state.rules.mode) },
+            guardCommand = { state, slot, command -> guardCommand(state, slot, command) },
+        )
 
         private fun publish(update: RoomUpdate) {
             if (publishedPhase != update.state.phase) {
@@ -169,8 +187,7 @@ class RoomHub(
                 ClientEnvelope.BodyCase.CONFIGURE_ROOM -> {
                     val wanted = message.configureRoom
                     if (wanted.rosterRevision != state.rosterRevision) return error(RejectionReason.REJECTION_REASON_STALE_ROSTER)
-                    val rules = wanted.rules.core()?.takeIf { it.mode == Mode.DUEL }
-                        ?: return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
+                    val rules = wanted.rules.core() ?: return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
                     Command.Configure(rules, wanted.teamsList.associate { it.slot to it.team })
                 }
                 ClientEnvelope.BodyCase.SHOT -> message.shot.let {
@@ -205,6 +222,9 @@ class RoomHub(
             emit(envelope().setWelcome(Welcome.newBuilder().setRoomId(roomId).setSlot(welcome.session.slot)
                 .setSessionGeneration(welcome.session.generation).setRules(welcome.snapshot.rules.wire())
                 .setReconnectToken(ByteString.copyFromUtf8(welcome.reconnectToken))
+                .addAllQualifiedGroups(
+                    qualifiedGroups.sortedWith(compareBy({ it.mode.ordinal }, { it.playerCount })).map { it.wire() },
+                )
                 .also { if (locator != null) it.roomLocator = locator }).build())
             snapshot(welcome.snapshot)
             welcomed = true
@@ -236,7 +256,8 @@ class RoomHub(
     private fun create(peer: Peer, request: CreateRoom) {
         if (rooms.size >= maximumRooms) return peer.error(RejectionReason.REJECTION_REASON_SERVER_BUSY)
         val rules = if (request.hasRules()) request.rules.core() else Rules()
-        if (rules == null || rules.mode != Mode.DUEL) return peer.error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
+        if (rules == null) return peer.error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
+        if (!isModeQualified(rules.mode)) return peer.error(RejectionReason.REJECTION_REASON_GROUP_UNQUALIFIED)
         val id = UUID.randomUUID().toString()
         val locator = if (hosting == Hosting.DEDICATED) generateSequence {
             (random.nextInt(900_000) + 100_000).toString()
@@ -255,7 +276,8 @@ class RoomHub(
             Join.DestinationCase.ROOM_LOCATOR -> rooms.values.firstOrNull { it.locator == request.roomLocator }
             else -> null
         } ?: return peer.error(RejectionReason.REJECTION_REASON_ROOM_NOT_FOUND)
-        if (room.authority.snapshot.phase != Phase.LOBBY || room.authority.snapshot.players.size >= 2) {
+        val snapshot = room.authority.snapshot
+        if (snapshot.phase != Phase.LOBBY || snapshot.players.size >= maxPlayersFor(snapshot.rules.mode)) {
             return peer.error(RejectionReason.REJECTION_REASON_ROOM_FULL)
         }
         if (hosting == Hosting.LAN) {
@@ -303,6 +325,24 @@ class RoomHub(
         val last = room.authority.lastProcessedSequence(welcome.session).get(5, TimeUnit.SECONDS)
         peer.attach(room.id, room.locator, welcome, last)
         peer.snapshot(room.authority.snapshot)
+    }
+
+    private fun maxPlayersFor(mode: Mode): Int =
+        if (mode == Mode.DUEL) 2 else qualifiedGroups.filter { it.mode == mode }.maxOfOrNull { it.playerCount } ?: 0
+
+    private fun isModeQualified(mode: Mode): Boolean =
+        mode == Mode.DUEL || qualifiedGroups.any { it.mode == mode }
+
+    private fun isRosterQualified(mode: Mode, playerCount: Int): Boolean =
+        mode == Mode.DUEL || qualifiedGroups.any { it.mode == mode && it.playerCount == playerCount }
+
+    private fun guardCommand(state: RoomState, slot: Int, command: Command): CommandGuardRejection? {
+        if (state.phase != Phase.LOBBY || state.ownerSlot != slot) return null
+        return when (command) {
+            is Command.Configure -> if (isModeQualified(command.rules.mode)) null else CommandGuardRejection.GROUP_UNQUALIFIED
+            Command.Start -> if (isRosterQualified(state.rules.mode, state.players.size)) null else CommandGuardRejection.GROUP_UNQUALIFIED
+            else -> null
+        }
     }
 
     fun suspendLanHost() { if (hosting == Hosting.LAN) rooms.values.forEach { it.authority.suspendHost() } }

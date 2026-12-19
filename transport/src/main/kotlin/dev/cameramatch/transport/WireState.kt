@@ -1,5 +1,6 @@
 package dev.cameramatch.transport
 
+import dev.cameramatch.authority.CommandGuardRejection
 import dev.cameramatch.authority.CommandResponse
 import dev.cameramatch.authority.CommandStatus
 import dev.cameramatch.core.EventKind
@@ -12,12 +13,17 @@ import dev.cameramatch.protocol.*
 
 internal fun envelope() = ServerEnvelope.newBuilder().setMajor(ProtocolVersion.MAJOR).setMinor(ProtocolVersion.MINOR)
 
+internal fun Mode.wire(): MatchMode = when (this) {
+    Mode.DUEL -> MatchMode.MATCH_MODE_DUEL
+    Mode.FREE_FOR_ALL -> MatchMode.MATCH_MODE_FREE_FOR_ALL
+    Mode.TEAM -> MatchMode.MATCH_MODE_TEAMS
+}
+
 internal fun dev.cameramatch.core.Rules.wire(): Rules = Rules.newBuilder()
-    .setMode(when (mode) {
-        Mode.DUEL -> MatchMode.MATCH_MODE_DUEL
-        Mode.FREE_FOR_ALL -> MatchMode.MATCH_MODE_FREE_FOR_ALL
-        Mode.TEAM -> MatchMode.MATCH_MODE_TEAMS
-    }).setDurationMs(durationMs.toInt()).build()
+    .setMode(mode.wire()).setDurationMs(durationMs.toInt()).build()
+
+internal fun QualifiedGroup.wire(): GroupCapability = GroupCapability.newBuilder()
+    .setMode(mode.wire()).setPlayerCount(playerCount).build()
 
 internal fun Rules.core(): dev.cameramatch.core.Rules? {
     val mode = when (mode) {
@@ -67,21 +73,24 @@ internal fun CommandResponse.wire(state: RoomState, slot: Int): ServerEnvelope {
         CommandStatus.INVALID_SESSION -> RejectionReason.REJECTION_REASON_UNAUTHENTICATED
         CommandStatus.STALE_MATCH -> RejectionReason.REJECTION_REASON_WRONG_MATCH
         CommandStatus.INVALID_SEQUENCE, CommandStatus.FORGOTTEN_SEQUENCE -> RejectionReason.REJECTION_REASON_OUT_OF_ORDER
-        CommandStatus.PROCESSED -> when (reply?.reason) {
-            Reason.OK -> RejectionReason.REJECTION_REASON_UNSPECIFIED
-            Reason.WRONG_PHASE, Reason.PAUSED -> RejectionReason.REJECTION_REASON_WRONG_PHASE
-            Reason.NOT_OWNER -> RejectionReason.REJECTION_REASON_NOT_OWNER
-            Reason.STALE_ROSTER, Reason.STALE_CALIBRATION -> RejectionReason.REJECTION_REASON_STALE_ROSTER
-            Reason.ROSTER_NOT_READY -> RejectionReason.REJECTION_REASON_NOT_READY
-            Reason.STALE_LIFE -> RejectionReason.REJECTION_REASON_WRONG_LIFE
-            Reason.NOT_CONNECTED, Reason.RESERVATION_EXPIRED -> RejectionReason.REJECTION_REASON_DISCONNECTED
-            Reason.ELIMINATED -> RejectionReason.REJECTION_REASON_ELIMINATED
-            Reason.RELOADING -> RejectionReason.REJECTION_REASON_RELOADING
-            Reason.EMPTY -> RejectionReason.REJECTION_REASON_EMPTY
-            Reason.TOO_EARLY -> RejectionReason.REJECTION_REASON_COOLDOWN
-            Reason.MAGAZINE_FULL -> RejectionReason.REJECTION_REASON_FULL_MAGAZINE
-            Reason.ROOM_FULL -> RejectionReason.REJECTION_REASON_ROOM_FULL
-            else -> RejectionReason.REJECTION_REASON_BAD_REQUEST
+        CommandStatus.PROCESSED -> when (guardRejection) {
+            CommandGuardRejection.GROUP_UNQUALIFIED -> RejectionReason.REJECTION_REASON_GROUP_UNQUALIFIED
+            null -> when (reply?.reason) {
+                Reason.OK -> RejectionReason.REJECTION_REASON_UNSPECIFIED
+                Reason.WRONG_PHASE, Reason.PAUSED -> RejectionReason.REJECTION_REASON_WRONG_PHASE
+                Reason.NOT_OWNER -> RejectionReason.REJECTION_REASON_NOT_OWNER
+                Reason.STALE_ROSTER, Reason.STALE_CALIBRATION -> RejectionReason.REJECTION_REASON_STALE_ROSTER
+                Reason.ROSTER_NOT_READY -> RejectionReason.REJECTION_REASON_NOT_READY
+                Reason.STALE_LIFE -> RejectionReason.REJECTION_REASON_WRONG_LIFE
+                Reason.NOT_CONNECTED, Reason.RESERVATION_EXPIRED -> RejectionReason.REJECTION_REASON_DISCONNECTED
+                Reason.ELIMINATED -> RejectionReason.REJECTION_REASON_ELIMINATED
+                Reason.RELOADING -> RejectionReason.REJECTION_REASON_RELOADING
+                Reason.EMPTY -> RejectionReason.REJECTION_REASON_EMPTY
+                Reason.TOO_EARLY -> RejectionReason.REJECTION_REASON_COOLDOWN
+                Reason.MAGAZINE_FULL -> RejectionReason.REJECTION_REASON_FULL_MAGAZINE
+                Reason.ROOM_FULL -> RejectionReason.REJECTION_REASON_ROOM_FULL
+                else -> RejectionReason.REJECTION_REASON_BAD_REQUEST
+            }
         }
     }
     return envelope().setCommandResult(

@@ -103,6 +103,7 @@ enum RejectionReason {
   REJECTION_REASON_NOT_READY = 20;
   REJECTION_REASON_ROOM_EXPIRED = 21;
   REJECTION_REASON_SERVER_BUSY = 22;
+  REJECTION_REASON_GROUP_UNQUALIFIED = 23;
 }
 
 enum EndReason {
@@ -217,6 +218,13 @@ message Welcome {
   bytes reconnect_token = 4;
   Rules rules = 5;
   optional string room_locator = 6;
+  // Exact qualified group rosters. Duel is implicit. Empty means duel-only.
+  repeated GroupCapability qualified_groups = 7;
+}
+
+message GroupCapability {
+  MatchMode mode = 1;
+  uint32 player_count = 2;
 }
 
 message AdmissionPending {

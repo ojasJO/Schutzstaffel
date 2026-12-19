@@ -14,7 +14,7 @@ class WireCompatibilityTest {
         val fixture = fixture("client-shot-v1")
         val result = ClientEnvelope.parseFrom(fixture)
         assertEquals(ProtocolVersion.MAJOR, result.major)
-        assertEquals(ProtocolVersion.MINOR, result.minor)
+        assertEquals(0, result.minor)
         assertEquals(ClientEnvelope.BodyCase.SHOT, result.bodyCase)
         assertEquals("m1", result.shot.matchId)
         assertEquals(5L, result.shot.sequence)
@@ -67,6 +67,59 @@ class WireCompatibilityTest {
         val withTarget = Shot.parseFrom(shot.setTargetSlot(0).setTargetLifeId(0).build().toByteArray())
         assertTrue(withTarget.hasTargetSlot())
         assertTrue(withTarget.hasTargetLifeId())
+    }
+
+    @Test
+    fun welcomeWithNoGroupCapabilitiesKeepsTheDuelDefault() {
+        val original = Welcome.newBuilder().setRoomId("r1").setSlot(1).build()
+        assertEquals(0, Welcome.parseFrom(original.toByteArray()).qualifiedGroupsCount)
+        val qualified = original.toBuilder().addQualifiedGroups(
+            GroupCapability.newBuilder().setMode(MatchMode.MATCH_MODE_TEAMS).setPlayerCount(6),
+        ).build()
+        val restored = Welcome.parseFrom(qualified.toByteArray())
+        assertEquals(MatchMode.MATCH_MODE_TEAMS, restored.getQualifiedGroups(0).mode)
+        assertEquals(6, restored.getQualifiedGroups(0).playerCount)
+    }
+
+    @Test
+    fun groupUnqualifiedRejectionAndCalibrationSlotOnlyFieldsRoundTrip() {
+        assertEquals(23, RejectionReason.REJECTION_REASON_GROUP_UNQUALIFIED.number)
+        assertEquals(1, ProtocolVersion.MINOR)
+        val result = ServerEnvelope.parseFrom(
+            ServerEnvelope.newBuilder()
+                .setMajor(ProtocolVersion.MAJOR)
+                .setMinor(ProtocolVersion.MINOR)
+                .setCommandResult(
+                    CommandResult.newBuilder()
+                        .setSequence(4)
+                        .setAccepted(false)
+                        .setReason(RejectionReason.REJECTION_REASON_GROUP_UNQUALIFIED),
+                )
+                .build()
+                .toByteArray(),
+        )
+        assertEquals(RejectionReason.REJECTION_REASON_GROUP_UNQUALIFIED, result.commandResult.reason)
+        assertFalse(result.commandResult.accepted)
+
+        val calibration = ClientEnvelope.parseFrom(
+            ClientEnvelope.newBuilder()
+                .setMajor(ProtocolVersion.MAJOR)
+                .setMinor(ProtocolVersion.MINOR)
+                .setControlMatchId("1")
+                .setControlSequence(2)
+                .setCalibrationStatus(
+                    CalibrationStatus.newBuilder()
+                        .setRosterRevision(3)
+                        .setStage(1)
+                        .setResult(CalibrationResult.CALIBRATION_RESULT_CONFLICT)
+                        .addConflictingSlots(2)
+                        .addConflictingSlots(4),
+                )
+                .build()
+                .toByteArray(),
+        )
+        assertEquals(listOf(2, 4), calibration.calibrationStatus.conflictingSlotsList)
+        assertEquals(CalibrationResult.CALIBRATION_RESULT_CONFLICT, calibration.calibrationStatus.result)
     }
 
     @Test
