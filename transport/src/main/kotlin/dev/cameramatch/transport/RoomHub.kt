@@ -117,6 +117,7 @@ class RoomHub(
         private var admissionWindow = 0L
         private var admissionAttempts = 0
         internal val slot get() = session?.slot
+        internal val isClosed get() = done.get()
 
         /** Called serially by the owning connection or its local input queue. */
         fun receive(message: ClientEnvelope) {
@@ -304,7 +305,7 @@ class RoomHub(
         val request = pending[message.requestId]?.takeIf { it.roomId == room.id }
             ?: return peer.error(RejectionReason.REJECTION_REASON_ADMISSION_DENIED)
         if (!pending.remove(message.requestId, request)) return
-        if (message.approved && request.expiresAt > clock.nowMs()) addPeer(room, request.peer)
+        if (message.approved && request.expiresAt > clock.nowMs() && !request.peer.isClosed) addPeer(room, request.peer)
         else request.peer.error(RejectionReason.REJECTION_REASON_ADMISSION_DENIED)
     }
 
@@ -313,7 +314,6 @@ class RoomHub(
             ?: return peer.error(RejectionReason.REJECTION_REASON_ROOM_FULL)
         room.peers[welcome.session.slot] = peer
         peer.attach(room.id, room.locator, welcome, 0)
-        peer.snapshot(room.authority.snapshot)
     }
 
     private fun resume(peer: Peer, request: Resume) {
@@ -324,7 +324,6 @@ class RoomHub(
         previous?.close()
         val last = room.authority.lastProcessedSequence(welcome.session).get(5, TimeUnit.SECONDS)
         peer.attach(room.id, room.locator, welcome, last)
-        peer.snapshot(room.authority.snapshot)
     }
 
     private fun maxPlayersFor(mode: Mode): Int =
