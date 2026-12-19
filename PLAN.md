@@ -25,10 +25,10 @@ Read [PRD.md](PRD.md) first, then this file including the engineering appendix. 
 ### M1 · Camera, model and reticle vertical slice
 
 - [ ] Implement CameraX preview and analyzer with common viewport, bounded frame ownership and lifecycle cleanup. Add a debug overlay for crop, transform version, frame age, inference time and mask boundaries.
-- [ ] Implement an interface accepting a frame lease and returning an immutable local observation. Test inverse transforms and timestamps before integrating a model.
+- [x] Implement an interface accepting a frame lease and returning an immutable local observation. Test inverse transforms and timestamps before integrating a model.
 - [ ] Select a legally distributable candidate. Pin model source, version, checksum, labels, tensor contract and licenses. Supply tooling to reproduce the conversion and compare Android output with known-good fixture masks. Package a working CPU path first.
 - [ ] Implement per-round mask evaluation, local calibration and no-target handling. Add a local practice view with touch input and a diagnostic result only. Keep all of this separate from scoring.
-- [ ] Add replay tests for empty frames, rapid pan, rotated crops, occlusion, ambiguous overlap and stale observations. Use synthetic geometry for unit tests and consented fixtures for ML validation.
+- [x] Add replay tests for empty frames, rapid pan, rotated crops, occlusion, ambiguous overlap and stale observations. Use synthetic geometry for unit tests and consented fixtures for ML validation.
 
 **Exit** AC-03 and CV-01 through CV-06 have automated coverage where possible. Verify the actual camera on two phones. Record unverified cases.
 
@@ -80,7 +80,7 @@ Read [PRD.md](PRD.md) first, then this file including the engineering appendix. 
 
 - [ ] Follow PRD section 6. Add synchronized enrollment stages and local appearance matching. Only slot numbers, stage and status cross the network. Invalidate stale calibration on roster change.
 - [ ] Add track association, independent held-out evaluation, rejection margins and reacquisition after loss. Test similar outfits, crossing tracks and occluded participants.
-- [ ] Implement FFA and team rules in the shared core. Test with simulated participants independently of the visual evaluation. Enable live group sizes through explicit capability gates.
+- [x] Implement FFA and team rules in the shared core. Test with simulated participants independently of the visual evaluation. Enable live group sizes through explicit capability gates.
 - [ ] Measure both wrong attribution and refusal rate. If tests fail, retain working duels, document failed scenarios and keep affected group sizes disabled. Do not silently replace individual scoring with team-only scoring.
 
 **Exit** AC-09 and AC-10 for every enabled configuration.
