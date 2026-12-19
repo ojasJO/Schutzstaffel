@@ -2,7 +2,7 @@
 
 ## Session Summary
 
-The repository moved from a specification to a native Android and JVM implementation checkpoint, stabilized GitHub Actions CI, merged PR #1 (Filament renderer, animated projector, sounds, and local feedback), and completed a swarm pass (`afe4221`..`0785c3d`) covering the duel-only capability gate, serialized authority checks, YOLACT fixture parity tests and candidate evaluation, LAN hotspot reservation cleanup, `RoomHub` hardening, on-device torso feature extraction, and staged group calibration wiring. An independent `agy` review (`0adb5df8`) caught three group-mode blockers and hardening items, all of which were fixed and verified before pushing to `main`. The project is still in development pending physical-device verification and M7 release audits.
+The repository moved from a specification to a native Android and JVM implementation checkpoint, stabilized GitHub Actions CI, merged PR #1 (Filament renderer, animated projector, sounds, and local feedback), and completed a swarm pass (`afe4221`..`0785c3d`) covering the duel-only capability gate, serialized authority checks, YOLACT fixture parity tests and candidate evaluation, LAN hotspot reservation cleanup, `RoomHub` hardening, on-device torso feature extraction, and staged group calibration wiring. An independent `agy` review (`0adb5df8`) caught three group-mode blockers and hardening items, all of which were fixed and verified before pushing to `main`. The project is still in development pending physical-device verification. See [the delivery report](DELIVERY.md) for subsequent M7 results.
 
 ## Current Project State
 
@@ -11,12 +11,12 @@ The repository moved from a specification to a native Android and JVM implementa
 - PR #1 merged at `2274748` (`0e47208` Filament/projector/audio/haptics integration, `0d06e64` clear-color double array fix).
 - Latest verified feature tip before this handoff update is `0785c3d42147c6265adaca0b0f5125df8c4688ce` (`afe4221`, `17b1ae0`, `f2e2bb7`, `6769fea`, `276fbca`, `16f3d58`, `0785c3d`).
 - GitHub Actions run `50455034669` (`Build and test`) passed on `0785c3d`: `android` in 2m27s, `jvm` in 51s (`https://github.com/ojasJO/Schutzstaffel/actions/runs/50455034669`).
-- Three untracked JVM crash logs remain in the repo root (`hs_err_pid34024.log`, `hs_err_pid36040.log`, `replay_pid36040.log`) and are intentionally left out of source control.
+- The three JVM logs reported in the earlier workspace were absent from the delivery checkout.
 - `AGENTS.md`, Serena, and Ruflo state are local and ignored. No device credentials or server keys are required to read the project.
 
 ## Active Objective
 
-Resume [PRD.md](PRD.md) and [PLAN.md](PLAN.md) from `main`. The next delivery gate is a fresh, offline two-phone duel and rematch with real on-device observations and latency measurements against the 100 ms freshness gate. Follow it with dedicated-server play across two separate networks, physical Filament/thermal profiling, held-out group attribution evaluation, and M7 release-variant audits.
+Resume [PRD.md](PRD.md) and [PLAN.md](PLAN.md) from `main`. The next delivery gate is a fresh, offline two-phone duel and rematch with real on-device observations and latency measurements against the 100 ms freshness gate. Follow it with dedicated-server play across two separate networks, physical Filament/thermal profiling, held-out group attribution evaluation.
 
 ## Changes Made
 
@@ -70,8 +70,8 @@ No database or persistent player records. Preferences use on-device DataStore. [
 - Desktop YOLACT-Edge CPU inference took 400–488 ms (4–5× over the 100 ms freshness budget); phone latency and Android fixture parity remain unverified.
 - Physical-device verification is open (0 phones attached): offline LAN duel/rematch, NSD-blocked/client-isolation handling, hotspot hosting UX, Filament `TextureView` transparency/layer order/surface recreation, focus-loss held-fire stop, reload deadline sync, reconnect non-replay, and 3×5-minute thermal profiling.
 - Held-out group attribution evaluation (<1% wrong attribution, ≥85% correct attribution) has not been run on real hardware; production stays duel-only.
-- M7 release-variant audit (no debug target selection, fake vision, insecure trust manager, embedded secrets, or cloud-only model downloads) and final delivery docs remain open.
-- Minor hygiene: `LanHotspot.close()` throws off-main (unlike `LanDiscovery`), `LanDiscovery.track()` callbacks could marshal explicitly to `main`, CI notes Gradle `9.6.1` is out of date, and three untracked JVM crash logs sit in the repo root.
+- See [DELIVERY.md](DELIVERY.md) for package checks, release limitations and reproducible commands.
+- Hotspot shutdown and discovery callbacks now marshal to the main thread. Gradle 9.6.1 remains pinned.
 
 ## TODO / Next Steps
 
@@ -79,7 +79,7 @@ No database or persistent player records. Preferences use on-device DataStore. [
 2. Evaluate faster standalone LiteRT person-segmentation candidates on device if YOLACT-Edge exceeds the 100 ms budget on phone hardware.
 3. Run online dedicated-server play across two separate networks (M4 exit).
 4. Run held-out group attribution trials before enabling any group capability gate (M6 exit).
-5. Complete M7 release-variant audit, documentation/device matrix, and Gradle wrapper update if desired.
+5. Re-run the release audit after dependency changes and smoke-test a signed release on phones.
 
 ## Testing Status
 
@@ -108,7 +108,7 @@ Read [PRD.md](PRD.md) and [PLAN.md](PLAN.md) in full before changing behavior. K
 
 ## Suggested Starting Point For Next Agent
 
-Attach two physical Android phones on shared Wi-Fi without internet (or a local hotspot), build and install `app/build/outputs/apk/debug/app-debug.apk` from `main`, and run the M1/M3/M5 physical-device checks in [PLAN.md](PLAN.md) (`./gradlew :app:connectedDebugAndroidTest`, Camera Check alignment/latency, Filament transparency/layer order, and offline duel/rematch). If phones are still unavailable, complete the M7 release-variant audit and clean up the untracked JVM crash logs.
+Attach two physical Android phones on shared Wi-Fi without internet (or a local hotspot), build and install `app/build/outputs/apk/debug/app-debug.apk` from the delivery commit, and run the M1/M3/M5 physical-device checks in [PLAN.md](PLAN.md) (`./gradlew :app:connectedDebugAndroidTest`, Camera Check alignment/latency, Filament transparency/layer order, and offline duel/rematch).
 
 ### Suggested skills
 

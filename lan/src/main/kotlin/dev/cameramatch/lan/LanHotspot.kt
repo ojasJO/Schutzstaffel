@@ -6,6 +6,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import java.util.concurrent.Executor
 
 sealed interface LanHotspotState {
     data object Starting : LanHotspotState
@@ -18,11 +19,13 @@ sealed interface LanHotspotState {
 class LanHotspot internal constructor(
     private val backend: Backend,
     private val isMainThread: () -> Boolean,
+    private val main: Executor,
     private val onState: (LanHotspotState) -> Unit,
 ) : AutoCloseable {
     constructor(context: Context, onState: (LanHotspotState) -> Unit) : this(
         AndroidBackend(context.applicationContext.getSystemService(WifiManager::class.java)),
         { Looper.myLooper() == Looper.getMainLooper() },
+        context.applicationContext.mainExecutor,
         onState,
     )
 
@@ -79,7 +82,10 @@ class LanHotspot internal constructor(
     }
 
     override fun close() {
-        checkMain()
+        if (!isMainThread()) {
+            main.execute(::close)
+            return
+        }
         if (closed) return
         closed = true
         requested = false

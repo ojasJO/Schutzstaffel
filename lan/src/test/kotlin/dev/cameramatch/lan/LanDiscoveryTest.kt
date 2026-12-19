@@ -20,6 +20,9 @@ class LanDiscoveryTest {
         var onRegistrationFailed: ((Int) -> Unit)? = null
 
         var stopCount = 0
+        var trackingEnabled = false
+        val updates = mutableListOf<(LanDiscovery.ServiceRecord) -> Unit>()
+        val losses = mutableListOf<() -> Unit>()
         var onDiscoveryStarted: (() -> Unit)? = null
         var onDiscoveryFailed: ((Int) -> Unit)? = null
         var onFound: ((String) -> Unit)? = null
@@ -74,7 +77,12 @@ class LanDiscoveryTest {
                     serviceName: String,
                     onUpdated: (LanDiscovery.ServiceRecord) -> Unit,
                     onLost: () -> Unit,
-                ): AutoCloseable? = null
+                ): AutoCloseable? {
+                    if (!trackingEnabled) return null
+                    updates.add(onUpdated)
+                    losses.add(onLost)
+                    return AutoCloseable {}
+                }
             }
         }
     }
@@ -167,6 +175,25 @@ class LanDiscoveryTest {
         handle.close()
         assertEquals(1, backend.stopCount)
         assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun callbacksFromPreviousTrackerCannotChangeRecreatedRoom() {
+        val backend = FakeBackend().apply { trackingEnabled = true }
+        val snapshots = mutableListOf<List<LanDiscoveredRoom>>()
+        val handle = LanDiscovery(backend, mainExecutor) { true }.discover(null, snapshots::add, { error(it) })
+        backend.onFound!!.invoke("same")
+        backend.onLost!!.invoke("same")
+        backend.onFound!!.invoke("same")
+        val record = LanDiscovery.ServiceRecord(
+            listOf(InetAddress.getLoopbackAddress()), 5001,
+            mapOf("room" to "new".encodeToByteArray(), "major" to "1".encodeToByteArray()), null,
+        )
+        backend.updates[1](record)
+        backend.losses[0]()
+        backend.updates[0](record)
+        assertEquals("new", snapshots.single().single().roomId)
+        handle.close()
     }
 
     @Test
