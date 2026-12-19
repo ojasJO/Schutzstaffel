@@ -8,6 +8,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Looper
 import java.net.InetAddress
+import java.util.concurrent.Executor
 
 data class LanDiscoveredRoom(
     val hosts: List<InetAddress>,
@@ -20,9 +21,16 @@ data class LanDiscoveredRoom(
 
 /** DNS-SD records are connection hints. They never authenticate a room or carry a credential. */
 @Suppress("DEPRECATION")
-class LanDiscovery(context: Context) {
-    private val nsd = context.getSystemService(NsdManager::class.java)
-    private val main = context.mainExecutor
+class LanDiscovery internal constructor(
+    private val backend: Backend,
+    private val main: Executor,
+    private val isMainThread: () -> Boolean,
+) {
+    constructor(context: Context) : this(
+        AndroidBackend(context.getSystemService(NsdManager::class.java), context.mainExecutor),
+        context.mainExecutor,
+        { Looper.myLooper() == Looper.getMainLooper() },
+    )
 
     fun advertise(
         network: Network?,
@@ -33,22 +41,9 @@ class LanDiscovery(context: Context) {
     ): AutoCloseable {
         checkMain()
         require(roomId.matches(ROOM_ID) && port in 1..65535 && protocolMajor > 0)
-        val info = NsdServiceInfo().apply {
-            serviceName = "Camera Multiplayer ${roomId.take(8)}"
-            serviceType = SERVICE_TYPE
-            setPort(port)
-            setAttribute("room", roomId)
-            setAttribute("major", protocolMajor.toString())
-            setAttribute("open", "1")
-            if (Build.VERSION.SDK_INT >= 33) setNetwork(network)
-        }
         val registration = Registration(onError)
         try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, main, registration)
-            } else {
-                nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, registration)
-            }
+            registration.start(network, roomId, port, protocolMajor)
         } catch (error: RuntimeException) {
             registration.close()
             onError("Local advertisement could not start (${error.javaClass.simpleName}).")
@@ -64,11 +59,7 @@ class LanDiscovery(context: Context) {
         checkMain()
         val discovery = Discovery(network, onRooms, onError)
         try {
-            if (Build.VERSION.SDK_INT >= 33 && network != null) {
-                nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, network, main, discovery)
-            } else {
-                nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery)
-            }
+            discovery.start()
         } catch (error: RuntimeException) {
             discovery.close()
             onError("Local discovery could not start (${error.javaClass.simpleName}).")
@@ -76,24 +67,32 @@ class LanDiscovery(context: Context) {
         return discovery
     }
 
-    private inner class Registration(private val onError: (String) -> Unit) :
-        NsdManager.RegistrationListener, AutoCloseable {
+    private inner class Registration(private val onError: (String) -> Unit) : AutoCloseable {
         private var closed = false
         private var registered = false
+        private var handle: RegistrationHandle? = null
 
-        override fun onServiceRegistered(service: NsdServiceInfo) = main.execute {
-            if (closed) unregister() else registered = true
+        fun start(network: Network?, roomId: String, port: Int, protocolMajor: Int) {
+            handle = backend.register(
+                roomId = roomId,
+                port = port,
+                protocolMajor = protocolMajor,
+                network = network,
+                onRegistered = {
+                    main.execute {
+                        if (closed) unregister() else registered = true
+                    }
+                },
+                onFailed = { code ->
+                    main.execute {
+                        if (!closed) onError("Local advertisement failed ($code).")
+                    }
+                },
+            )
         }
-
-        override fun onRegistrationFailed(service: NsdServiceInfo, code: Int) = main.execute {
-            if (!closed) onError("Local advertisement failed ($code).")
-        }
-
-        override fun onUnregistrationFailed(service: NsdServiceInfo, code: Int) = Unit
-        override fun onServiceUnregistered(service: NsdServiceInfo) = Unit
 
         override fun close() {
-            if (Looper.myLooper() != Looper.getMainLooper()) {
+            if (!isMainThread()) {
                 main.execute(::close)
                 return
             }
@@ -103,7 +102,7 @@ class LanDiscovery(context: Context) {
         }
 
         private fun unregister() {
-            runCatching { nsd.unregisterService(this) }
+            runCatching { handle?.unregister() }
             registered = false
         }
     }
@@ -112,44 +111,51 @@ class LanDiscovery(context: Context) {
         private val network: Network?,
         private val onRooms: (List<LanDiscoveredRoom>) -> Unit,
         private val onError: (String) -> Unit,
-    ) : NsdManager.DiscoveryListener, AutoCloseable {
+    ) : AutoCloseable {
         private var closed = false
         private var started = false
-        private val visible = linkedMapOf<String, NsdServiceInfo>()
+        private var handle: DiscoveryHandle? = null
+        private val visible = linkedMapOf<String, Long>()
         private val rooms = linkedMapOf<String, LanDiscoveredRoom>()
         private val trackers = mutableMapOf<String, AutoCloseable>()
         private val resolveQueue = ArrayDeque<String>()
         private var resolving = false
+        private var nextGeneration = 0L
 
-        override fun onDiscoveryStarted(serviceType: String) = main.execute {
-            if (closed) stop() else started = true
-        }
-
-        override fun onStartDiscoveryFailed(serviceType: String, code: Int) = main.execute {
-            if (!closed) onError("Local discovery failed ($code). You can still join with an invitation.")
-        }
-
-        override fun onStopDiscoveryFailed(serviceType: String, code: Int) = Unit
-        override fun onDiscoveryStopped(serviceType: String) = Unit
-
-        override fun onServiceFound(service: NsdServiceInfo) = main.execute {
-            val name = service.serviceName
-            if (closed || name in visible || visible.size >= MAX_RECORDS) return@execute
-            visible[name] = service
-            if (Build.VERSION.SDK_INT >= 34) {
-                val tracker = track(service, onUpdate = { publish(name, it) }, onLost = { removeRoom(name) })
-                if (tracker != null) trackers[name] = tracker else queueResolution(name)
-            } else {
-                queueResolution(name)
-            }
-        }
-
-        override fun onServiceLost(service: NsdServiceInfo) = main.execute {
-            val name = service.serviceName
-            visible.remove(name)
-            trackers.remove(name)?.close()
-            resolveQueue.remove(name)
-            removeRoom(name)
+        fun start() {
+            handle = backend.discover(
+                network = network,
+                onStarted = {
+                    main.execute {
+                        if (closed) stop() else started = true
+                    }
+                },
+                onStartFailed = { code ->
+                    main.execute {
+                        if (!closed) onError("Local discovery failed ($code). You can still join with an invitation.")
+                    }
+                },
+                onFound = { name ->
+                    main.execute {
+                        if (closed || name in visible || visible.size >= MAX_RECORDS) return@execute
+                        visible[name] = ++nextGeneration
+                        val tracker = handle?.track(
+                            serviceName = name,
+                            onUpdated = { record -> publish(name, record) },
+                            onLost = { removeRoom(name) },
+                        )
+                        if (tracker != null) trackers[name] = tracker else queueResolution(name)
+                    }
+                },
+                onLost = { name ->
+                    main.execute {
+                        visible.remove(name)
+                        trackers.remove(name)?.close()
+                        resolveQueue.remove(name)
+                        removeRoom(name)
+                    }
+                },
+            )
         }
 
         private fun queueResolution(name: String) {
@@ -160,43 +166,47 @@ class LanDiscovery(context: Context) {
         private fun resolveNext() {
             if (closed || resolving) return
             val name = resolveQueue.removeFirstOrNull() ?: return
-            val service = visible[name]
-            if (service == null) {
+            val generation = visible[name]
+            val activeHandle = handle
+            if (generation == null || activeHandle == null) {
                 resolveNext()
                 return
             }
             resolving = true
             try {
-                nsd.resolveService(service, object : NsdManager.ResolveListener {
-                    override fun onServiceResolved(resolved: NsdServiceInfo) = main.execute {
-                        resolving = false
-                        if (visible[name] === service) publish(name, resolved)
-                        resolveNext()
-                    }
-
-                    override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = main.execute {
-                        resolving = false
-                        resolveNext()
-                    }
-                })
+                activeHandle.resolve(
+                    serviceName = name,
+                    onResolved = { resolved ->
+                        main.execute {
+                            resolving = false
+                            if (visible[name] == generation) publish(name, resolved)
+                            resolveNext()
+                        }
+                    },
+                    onFailed = {
+                        main.execute {
+                            resolving = false
+                            resolveNext()
+                        }
+                    },
+                )
             } catch (_: RuntimeException) {
                 resolving = false
                 resolveNext()
             }
         }
 
-        private fun publish(name: String, info: NsdServiceInfo) {
+        private fun publish(name: String, info: ServiceRecord) {
             if (closed || name !in visible) return
             val room = info.attributes["room"]?.decodeToString()?.takeIf { it.matches(ROOM_ID) }
             val major = info.attributes["major"]?.decodeToString()?.toIntOrNull()
-            val hosts = if (Build.VERSION.SDK_INT >= 34) info.hostAddresses else listOfNotNull(info.host)
-            if (room == null || major == null || major < 1 || info.port !in 1..65535 || hosts.isEmpty()) {
+            if (room == null || major == null || major < 1 || info.port !in 1..65535 || info.hosts.isEmpty()) {
                 removeRoom(name)
                 return
             }
             rooms[name] = LanDiscoveredRoom(
-                hosts, info.port, room, major, info.attributes["open"]?.decodeToString() == "1",
-                if (Build.VERSION.SDK_INT >= 33) info.network ?: network else network,
+                info.hosts, info.port, room, major, info.attributes["open"]?.decodeToString() == "1",
+                info.network ?: network,
             )
             onRooms(rooms.values.toList())
         }
@@ -206,7 +216,7 @@ class LanDiscovery(context: Context) {
         }
 
         override fun close() {
-            if (Looper.myLooper() != Looper.getMainLooper()) {
+            if (!isMainThread()) {
                 main.execute(::close)
                 return
             }
@@ -221,39 +231,188 @@ class LanDiscovery(context: Context) {
         }
 
         private fun stop() {
-            runCatching { nsd.stopServiceDiscovery(this) }
+            runCatching { handle?.stop() }
             started = false
         }
     }
 
-    @TargetApi(34)
-    private fun track(
-        service: NsdServiceInfo,
-        onUpdate: (NsdServiceInfo) -> Unit,
-        onLost: () -> Unit,
-    ): AutoCloseable? {
-        var active = true
-        val tracker = object : NsdManager.ServiceInfoCallback {
-            override fun onServiceInfoCallbackRegistrationFailed(code: Int) {
-                if (active) onLost()
-                active = false
+    private fun checkMain() {
+        check(isMainThread()) { "LAN discovery requires the main thread" }
+    }
+
+    internal data class ServiceRecord(
+        val hosts: List<InetAddress>,
+        val port: Int,
+        val attributes: Map<String, ByteArray>,
+        val network: Network?,
+    )
+
+    internal interface RegistrationHandle {
+        fun unregister()
+    }
+
+    internal interface DiscoveryHandle {
+        fun stop()
+        fun resolve(serviceName: String, onResolved: (ServiceRecord) -> Unit, onFailed: (Int) -> Unit)
+        fun track(serviceName: String, onUpdated: (ServiceRecord) -> Unit, onLost: () -> Unit): AutoCloseable?
+    }
+
+    internal interface Backend {
+        fun register(
+            roomId: String,
+            port: Int,
+            protocolMajor: Int,
+            network: Network?,
+            onRegistered: () -> Unit,
+            onFailed: (Int) -> Unit,
+        ): RegistrationHandle
+
+        fun discover(
+            network: Network?,
+            onStarted: () -> Unit,
+            onStartFailed: (Int) -> Unit,
+            onFound: (String) -> Unit,
+            onLost: (String) -> Unit,
+        ): DiscoveryHandle
+    }
+
+    private class AndroidBackend(
+        private val nsd: NsdManager?,
+        private val main: Executor,
+    ) : Backend {
+        override fun register(
+            roomId: String,
+            port: Int,
+            protocolMajor: Int,
+            network: Network?,
+            onRegistered: () -> Unit,
+            onFailed: (Int) -> Unit,
+        ): RegistrationHandle {
+            val manager = nsd ?: throw IllegalStateException("NsdManagerUnavailable")
+            val info = NsdServiceInfo().apply {
+                serviceName = "Camera Multiplayer ${roomId.take(8)}"
+                serviceType = SERVICE_TYPE
+                setPort(port)
+                setAttribute("room", roomId)
+                setAttribute("major", protocolMajor.toString())
+                setAttribute("open", "1")
+                if (Build.VERSION.SDK_INT >= 33) setNetwork(network)
             }
-            override fun onServiceUpdated(info: NsdServiceInfo) {
-                if (active) onUpdate(info)
+            val listener = object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(service: NsdServiceInfo) = onRegistered()
+                override fun onRegistrationFailed(service: NsdServiceInfo, code: Int) = onFailed(code)
+                override fun onUnregistrationFailed(service: NsdServiceInfo, code: Int) = Unit
+                override fun onServiceUnregistered(service: NsdServiceInfo) = Unit
             }
-            override fun onServiceLost() {
-                if (active) onLost()
+            if (Build.VERSION.SDK_INT >= 33) {
+                manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, main, listener)
+            } else {
+                manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
             }
-            override fun onServiceInfoCallbackUnregistered() = Unit
+            return object : RegistrationHandle {
+                override fun unregister() {
+                    manager.unregisterService(listener)
+                }
+            }
         }
-        return try {
-            nsd.registerServiceInfoCallback(service, main, tracker)
-            AutoCloseable {
-                if (active) runCatching { nsd.unregisterServiceInfoCallback(tracker) }
-                active = false
+
+        override fun discover(
+            network: Network?,
+            onStarted: () -> Unit,
+            onStartFailed: (Int) -> Unit,
+            onFound: (String) -> Unit,
+            onLost: (String) -> Unit,
+        ): DiscoveryHandle {
+            val manager = nsd ?: throw IllegalStateException("NsdManagerUnavailable")
+            val found = mutableMapOf<String, NsdServiceInfo>()
+            val listener = object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(serviceType: String) = onStarted()
+                override fun onStartDiscoveryFailed(serviceType: String, code: Int) = onStartFailed(code)
+                override fun onStopDiscoveryFailed(serviceType: String, code: Int) = Unit
+                override fun onDiscoveryStopped(serviceType: String) = Unit
+                override fun onServiceFound(service: NsdServiceInfo) {
+                    found[service.serviceName] = service
+                    onFound(service.serviceName)
+                }
+
+                override fun onServiceLost(service: NsdServiceInfo) {
+                    found.remove(service.serviceName)
+                    onLost(service.serviceName)
+                }
             }
-        } catch (_: RuntimeException) {
-            null
+            if (Build.VERSION.SDK_INT >= 33 && network != null) {
+                manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, network, main, listener)
+            } else {
+                manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+            }
+            return object : DiscoveryHandle {
+                override fun stop() {
+                    manager.stopServiceDiscovery(listener)
+                }
+
+                override fun resolve(
+                    serviceName: String,
+                    onResolved: (ServiceRecord) -> Unit,
+                    onFailed: (Int) -> Unit,
+                ) {
+                    val service = found[serviceName] ?: throw IllegalStateException("ServiceNotFound")
+                    manager.resolveService(service, object : NsdManager.ResolveListener {
+                        override fun onServiceResolved(resolved: NsdServiceInfo) = onResolved(toRecord(resolved))
+                        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = onFailed(errorCode)
+                    })
+                }
+
+                override fun track(
+                    serviceName: String,
+                    onUpdated: (ServiceRecord) -> Unit,
+                    onLost: () -> Unit,
+                ): AutoCloseable? {
+                    if (Build.VERSION.SDK_INT < 34) return null
+                    val service = found[serviceName] ?: return null
+                    return trackApi34(manager, service, onUpdated, onLost)
+                }
+            }
+        }
+
+        private fun toRecord(info: NsdServiceInfo): ServiceRecord {
+            val hosts = if (Build.VERSION.SDK_INT >= 34) info.hostAddresses else listOfNotNull(info.host)
+            val resolvedNetwork = if (Build.VERSION.SDK_INT >= 33) info.network else null
+            return ServiceRecord(hosts, info.port, info.attributes, resolvedNetwork)
+        }
+
+        @TargetApi(34)
+        private fun trackApi34(
+            manager: NsdManager,
+            service: NsdServiceInfo,
+            onUpdated: (ServiceRecord) -> Unit,
+            onLost: () -> Unit,
+        ): AutoCloseable? {
+            var active = true
+            val tracker = object : NsdManager.ServiceInfoCallback {
+                override fun onServiceInfoCallbackRegistrationFailed(code: Int) {
+                    if (active) onLost()
+                    active = false
+                }
+
+                override fun onServiceUpdated(info: NsdServiceInfo) {
+                    if (active) onUpdated(toRecord(info))
+                }
+
+                override fun onServiceLost() {
+                    if (active) onLost()
+                }
+
+                override fun onServiceInfoCallbackUnregistered() = Unit
+            }
+            return try {
+                manager.registerServiceInfoCallback(service, main, tracker)
+                AutoCloseable {
+                    if (active) runCatching { manager.unregisterServiceInfoCallback(tracker) }
+                    active = false
+                }
+            } catch (_: RuntimeException) {
+                null
+            }
         }
     }
 
@@ -261,9 +420,5 @@ class LanDiscovery(context: Context) {
         const val SERVICE_TYPE = "_camgame._tcp."
         private const val MAX_RECORDS = 32
         private val ROOM_ID = Regex("[A-Za-z0-9_-]{1,128}")
-
-        private fun checkMain() {
-            check(Looper.myLooper() == Looper.getMainLooper()) { "LAN discovery requires the main thread" }
-        }
     }
 }

@@ -31,12 +31,35 @@ class LanInvitationTest {
         assertNull(LanInvitation.parse(uri + "&pin=another"))
         assertNull(LanInvitation.parse(uri.replace("v=1", "v=2")))
         assertNull(LanInvitation.parse(uri.replace(":4097", ":0")))
+        assertNull(LanInvitation.parse(uri.replace("exp=1900000000", "exp=0")))
+        assertNull(LanInvitation.parse(uri.replace("cameramatch://", "cameramatch://user@")))
+        assertNull(LanInvitation.parse("$uri#frag"))
+        assertNull(LanInvitation.parse(uri.replace("/join", "/other")))
+        assertNull(LanInvitation.parse("https://192.168.4.1:4097/join?v=1&room=r&token=t&pin=${"a".repeat(64)}&exp=10"))
+        assertNull(LanInvitation.parse(uri + "x".repeat(1025)))
     }
 
     @Test
-    fun readsQrFromPaddedStridedLuminanceWithoutChangingBufferPosition() {
+    fun normalizesUppercaseFingerprintPin() {
+        val upper = LanInvitation("192.168.4.1", 4097, "room_13", "invite_secret", "CAFE".repeat(16), 1_900_000_000)
+        val parsed = LanInvitation.parse(upper.encode())
+        assertNotNull(parsed)
+        assertEquals("cafe".repeat(16), parsed?.certificatePin)
+    }
+
+    @Test
+    fun readsQrFromTightlyPackedAndPaddedStridedLuminanceWithoutChangingBufferPosition() {
         val text = invitation().encode()
         val qr = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 320, 320)
+        val packed = ByteBuffer.allocate(qr.width * qr.height)
+        for (y in 0 until qr.height) {
+            for (x in 0 until qr.width) {
+                packed.put(y * qr.width + x, if (qr[x, y]) 0 else 0xff.toByte())
+            }
+        }
+        assertEquals(text, LanQr.decode(packed.asReadOnlyBuffer(), qr.width, qr.height, qr.width, 1)?.encode())
+        assertEquals(0, packed.position())
+
         val pixelStride = 2
         val rowStride = qr.width * pixelStride + 12
         val buffer = ByteBuffer.allocate(5 + rowStride * qr.height)
@@ -49,6 +72,8 @@ class LanInvitationTest {
         assertEquals(text, LanQr.decode(buffer.asReadOnlyBuffer(), qr.width, qr.height, rowStride, pixelStride)?.encode())
         assertEquals(5, buffer.position())
         assertNull(LanQr.decode(buffer, qr.width, qr.height + 1, rowStride, pixelStride))
+        assertNull(LanQr.decode(buffer, 0, qr.height, rowStride, pixelStride))
+        assertNull(LanQr.decode(buffer, qr.width, qr.height, rowStride, 0))
     }
 
     private fun invitation(host: String = "192.168.4.1"): LanInvitation =

@@ -57,4 +57,58 @@ class LanIdentityTest {
             worker.shutdownNow()
         }
     }
+
+    @Test
+    fun pinnedClientCanReconnectToSameRoomAndRejectsNewRoomAfterTeardown() {
+        val firstRoom = LanIdentity.create()
+        val secondRoom = LanIdentity.create()
+        val loopback = InetAddress.getLoopbackAddress()
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val verified = RoomTls.forPinnedLanHost(firstRoom.fingerprint)
+            // Initial connection + reconnect to the same pinned LAN host identity.
+            firstRoom.context.serverSocketFactory.createServerSocket(0, 2, loopback).use { server ->
+                server.soTimeout = 5_000
+                val accepted = worker.submit {
+                    repeat(2) { attempt ->
+                        (server.accept() as SSLSocket).use { peer ->
+                            peer.soTimeout = 5_000
+                            peer.startHandshake()
+                            peer.outputStream.write(attempt + 1)
+                        }
+                    }
+                }
+                repeat(2) { attempt ->
+                    (verified.socketFactory.createSocket(loopback, server.localPort) as SSLSocket).use { socket ->
+                        socket.soTimeout = 5_000
+                        socket.startHandshake()
+                        assertEquals(attempt + 1, socket.inputStream.read())
+                    }
+                }
+                accepted.get(6, TimeUnit.SECONDS)
+            }
+
+            // After teardown, a recreated room with a fresh identity rejects the stale pin.
+            secondRoom.context.serverSocketFactory.createServerSocket(0, 1, loopback).use { server ->
+                server.soTimeout = 5_000
+                val accepted = worker.submit {
+                    (server.accept() as SSLSocket).use { peer ->
+                        peer.soTimeout = 5_000
+                        try {
+                            peer.startHandshake()
+                        } catch (_: IOException) {
+                            // Expected when the client rejects the new room's certificate pin.
+                        }
+                    }
+                }
+                (verified.socketFactory.createSocket(loopback, server.localPort) as SSLSocket).use { socket ->
+                    socket.soTimeout = 5_000
+                    assertThrows(SSLHandshakeException::class.java) { socket.startHandshake() }
+                }
+                accepted.get(6, TimeUnit.SECONDS)
+            }
+        } finally {
+            worker.shutdownNow()
+        }
+    }
 }
