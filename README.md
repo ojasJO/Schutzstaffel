@@ -15,3 +15,30 @@ The room you're standing in is the map. If a couch hides part of another player,
 Before the countdown, everyone checks that their camera view is clear. Once the round starts, confirmed hits take away health. When your health runs out, the other player gets an elimination and your fire button stops working. You stay where you are and wait for a short respawn timer, then come back with full health and ammo.
 
 When time runs out, whoever has the most eliminations wins. If the leaders are tied, the round ends in a draw. You can see how many hits you landed and start a rematch from the results screen.
+
+## Try a two-phone duel on Android 15 or 16
+
+This is a test build. Camera timing and full matches still need verification on physical phones. Use a clear play area with consenting players.
+
+1. On a computer with JDK 21 and Android SDK 36, run `.\gradlew.bat :app:assembleDebug` from the repository root (macOS/Linux users can run `./gradlew :app:assembleDebug`). The first build needs internet access.
+2. Copy `app/build/outputs/apk/debug/app-debug.apk` to both phones. Open it in Files, allow installation from that source if prompted, install, then turn that permission back off. Alternatively, connect one authorized USB debugging device at a time and run `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+3. Connect both phones to the same Wi-Fi network with device-to-device traffic allowed. Internet access is unnecessary for LAN play. Open the app, allow camera access for aiming and QR scanning, and hold the phones sideways.
+4. In the LAN controls, the host taps **Create**, then **Share invitation**. The second player taps **Scan QR** or pastes the host's invitation into **Verified invitation**, then taps **Join** if prompted. **Find rooms** can locate a host but still requires their invitation.
+5. Once both players appear, the host taps **Start calibration**. Follow the prompts with the other player visible. During play, center the crosshair on the other player, hold fire for repeated shots and reload as needed. Keep the host app open. At results the host can choose **Rematch**.
+
+If discovery fails, try a fresh invitation directly. If that also fails, check for guest Wi-Fi or client isolation and switch networks. If the preview is blank, check camera permission in Android app settings.
+
+For online testing, follow the [dedicated server setup](dedicated/README.md). Enter the same server host and port on both phones. One player selects **Create** and shares the room code. The other enters it and selects **Join**.
+
+### Physical device checks still required
+
+Run each scenario with Android 15 and 16, swapping host roles. Record device, build, network, measurements and failures.
+
+| Scenario | Verify |
+| --- | --- |
+| Camera | Preview alignment, mask edges, fixture comparison and frame age against 100 ms |
+| Offline duel | Fresh install, elimination, respawn, rematch, discovery blocked, isolation errors, reconnect and immediate room recreation |
+| Dedicated | Complete a match across two networks |
+| Presentation | Transparency, layer order, surface recreation, mirrored controls, accessibility, mute, reduced motion and interrupted bursts |
+| Thermal | Three five-minute rounds including hotspot hosting, comparing CPU and accelerator latency |
+| Group play | Keep disabled pending held-out crossings, similar clothing and occlusions. Report counts and confidence intervals per size with wrong attribution below 1% and correct attribution at least 85% |
