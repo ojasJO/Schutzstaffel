@@ -39,7 +39,7 @@ class LanHotspotTest {
     fun readyReservationIsHeldUntilCloseAndClosedOnce() {
         val backend = FakeBackend()
         val states = mutableListOf<LanHotspotState>()
-        val hotspot = LanHotspot(backend, { true }, states::add)
+        val hotspot = LanHotspot(backend, { true }, Runnable::run, states::add)
 
         hotspot.start()
         assertEquals(listOf(LanHotspotState.Starting), states)
@@ -70,7 +70,7 @@ class LanHotspotTest {
     fun closeWhileStartingClosesLateReservationWithoutEmittingReady() {
         val backend = FakeBackend()
         val states = mutableListOf<LanHotspotState>()
-        val hotspot = LanHotspot(backend, { true }, states::add)
+        val hotspot = LanHotspot(backend, { true }, Runnable::run, states::add)
 
         hotspot.start()
         hotspot.close()
@@ -86,7 +86,7 @@ class LanHotspotTest {
     fun missingSsidClosesReservationImmediatelyAndEmitsFailed() {
         val backend = FakeBackend()
         val states = mutableListOf<LanHotspotState>()
-        val hotspot = LanHotspot(backend, { true }, states::add)
+        val hotspot = LanHotspot(backend, { true }, Runnable::run, states::add)
 
         hotspot.start()
         val badReservation = FakeReservation(null, "pw")
@@ -104,7 +104,7 @@ class LanHotspotTest {
         val backend = FakeBackend()
         val states = mutableListOf<LanHotspotState>()
         lateinit var hotspot: LanHotspot
-        hotspot = LanHotspot(backend, { true }) { state ->
+        hotspot = LanHotspot(backend, { true }, Runnable::run) { state ->
             states.add(state)
             if (state is LanHotspotState.Starting) hotspot.close()
         }
@@ -118,7 +118,7 @@ class LanHotspotTest {
     fun stoppedAndFailedStatesCleanUpAndAllowRetry() {
         val backend = FakeBackend()
         val states = mutableListOf<LanHotspotState>()
-        val hotspot = LanHotspot(backend, { true }, states::add)
+        val hotspot = LanHotspot(backend, { true }, Runnable::run, states::add)
 
         backend.nextThrow = SecurityException("denied")
         hotspot.start()
@@ -144,10 +144,22 @@ class LanHotspotTest {
     }
 
     @Test
-    fun requiresMainThreadForStartAndClose() {
+    fun requiresMainThreadForStartAndQueuesBackgroundCloseOncePerReservation() {
         val backend = FakeBackend()
-        val hotspot = LanHotspot(backend, { false }) {}
+        var isMain = false
+        val pending = mutableListOf<Runnable>()
+        val hotspot = LanHotspot(backend, { isMain }, { pending.add(it) }) {}
         assertThrows(IllegalStateException::class.java) { hotspot.start() }
-        assertThrows(IllegalStateException::class.java) { hotspot.close() }
+        isMain = true
+        hotspot.start()
+        val reservation = FakeReservation("Direct-Camera", null)
+        backend.lastCallback!!.onStarted(reservation)
+        isMain = false
+        hotspot.close()
+        hotspot.close()
+        assertEquals(0, reservation.closeCount)
+        isMain = true
+        pending.forEach { it.run() }
+        assertEquals(1, reservation.closeCount)
     }
 }

@@ -35,3 +35,5 @@ jobs:
           packages: platform-tools platforms;android-36 build-tools;36.0.0
       - uses: gradle/actions/setup-gradle@v6
       - run: bash gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :camera:testDebugUnitTest :vision:testDebugUnitTest :presentation:testDebugUnitTest :lan:testDebugUnitTest
+      - run: bash gradlew :app:assembleRelease
+      - run: python3 -B tools/audit_release.py app/build/outputs/apk/release/app-release-unsigned.apk

@@ -87,9 +87,11 @@ Read [PRD.md](PRD.md) first, then this file including the engineering appendix. 
 
 ### M7 · Delivery and regression checks
 
-- [ ] Run the automated suite from a clean checkout. Provide setup, offline play, dedicated service startup, permissions, troubleshooting and a device test matrix in README.md.
-- [ ] Produce a debug APK, JVM distribution and container build instructions. List paths, model checksum, dependency notices, actual test results and remaining hardware checks. Keep release keys outside source control.
-- [ ] Verify that no debug target selection, fake vision, insecure trust manager, embedded developer secret or cloud-only model download entered the release variant.
+- [x] Run the automated suite from a clean checkout. Provide setup, offline play, dedicated service startup, permissions, troubleshooting and a device test matrix in README.md.
+- [x] Produce a debug APK, JVM distribution and container build instructions. List paths, model checksum, dependency notices, actual test results and remaining hardware checks. Keep release keys outside source control.
+- [x] Verify that no debug target selection, fake vision, insecure trust manager, embedded developer secret or cloud-only model download entered the release variant.
+
+See [delivery evidence and audit limits](DELIVERY.md) and the [clean CI run](https://github.com/ojasJO/Schutzstaffel/actions/runs/50469430931). Physical acceptance checks remain open.
 
 ## Expected verification commands
 

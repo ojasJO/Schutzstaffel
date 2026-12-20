@@ -138,12 +138,21 @@ class LanDiscovery internal constructor(
                 onFound = { name ->
                     main.execute {
                         if (closed || name in visible || visible.size >= MAX_RECORDS) return@execute
-                        visible[name] = ++nextGeneration
-                        val tracker = handle?.track(
-                            serviceName = name,
-                            onUpdated = { record -> publish(name, record) },
-                            onLost = { removeRoom(name) },
-                        )
+                        val generation = ++nextGeneration
+                        visible[name] = generation
+                        val tracker = try {
+                            handle?.track(
+                                serviceName = name,
+                                onUpdated = { record ->
+                                    main.execute { if (visible[name] == generation) publish(name, record) }
+                                },
+                                onLost = {
+                                    main.execute { if (visible[name] == generation) removeRoom(name) }
+                                },
+                            )
+                        } catch (_: RuntimeException) {
+                            null // Fall back to one-shot resolution when tracking is unavailable.
+                        }
                         if (tracker != null) trackers[name] = tracker else queueResolution(name)
                     }
                 },
