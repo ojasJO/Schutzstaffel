@@ -34,6 +34,8 @@ android {
 }
 
 dependencies {
+    debugImplementation(libs.litert.gpu)
+    debugImplementation(libs.litert)
     implementation(project(":camera"))
     implementation(project(":vision"))
     implementation(project(":lan"))

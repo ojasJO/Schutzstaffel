@@ -43,7 +43,7 @@ def audit(apk, aapt):
             if not re.fullmatch(r"classes\d*\.dex", name):
                 continue
             dex_count += 1
-            for marker in (b"FakeVision", b"FakeDetector", b"DebugTarget", b"selectDebugTarget",
+            for marker in (b"VisionBenchmark", b"FakeVision", b"FakeDetector", b"DebugTarget", b"selectDebugTarget",
                            b"TrustAllCerts", b"InsecureTrustManager", b"FirebaseModelDownloader",
                            b"org/bouncycastle/est/jcajce/JcaJceUtils",
                            b"com/google/android/gms/tflite"):

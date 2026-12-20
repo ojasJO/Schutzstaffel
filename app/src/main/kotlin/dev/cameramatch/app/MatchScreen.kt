@@ -486,7 +486,7 @@ private fun MatchCamera(
         lateinit var session: CameraSession
         session = CameraSession(preview, activity, { status ->
             if (status is CameraStatus.Failed) statusCallback(status.reason)
-        }) { frame ->
+        }, worker) { frame ->
             val result = model.get()?.observe(frame)
             if (result != null && frames.record(result, session.previewGeneration)) {
                 activity.mainExecutor.execute {

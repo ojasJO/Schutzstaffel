@@ -13,5 +13,6 @@ android {
 dependencies {
     implementation(project(":camera"))
     implementation(libs.litert)
+    implementation(libs.litert.gpu)
     testImplementation(libs.junit)
 }
