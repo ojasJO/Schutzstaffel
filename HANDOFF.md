@@ -2,6 +2,12 @@
 
 ## Session Summary
 
+Latest follow-up from `2586900` adds C++ camera preprocessing and a benchmark for Kotlin and C++ on the same input. Gameplay still uses the pinned YOLACT-Edge model and the 100 ms freshness cutoff. The same follow-up fixes stale lobby command sequencing and checks the active camera preview generation at shot and calibration input.
+
+The Windows host test produced byte-identical Kotlin and C++ tensors across eight rotation and chroma layout cases. Median preprocessing dropped from **8.257 ms to 3.249 ms**, with p95 dropping from **10.334 ms to 4.606 ms** over 50 timed synthetic runs. Android Kotlin compilation, vision unit tests, native Android builds for four ABIs, and debug APK assembly passed. The APK contains all four native libraries. Rebuild the signed release and rerun the release audit after this change.
+
+Install the current debug APK and run `python -B tools/phone_benchmark.py preprocess` for the on-device comparison. Then compare equivalent **Camera Check** runs using the [benchmark guide](tools/yolact-model.md#compare-kotlin-and-c-preprocessing), which reports preprocessing, inference, mask decoding, and frame delivery separately. Phone speed and end-to-end freshness after the C++ change remain unmeasured.
+
 The repository moved from a specification to a native Android and JVM implementation checkpoint, stabilized GitHub Actions CI, merged PR #1 (Filament renderer, animated projector, sounds, and local feedback), and completed a swarm pass (`afe4221`..`0785c3d`) covering the duel-only capability gate, serialized authority checks, YOLACT fixture parity tests and candidate evaluation, LAN hotspot reservation cleanup, `RoomHub` hardening, on-device torso feature extraction, and staged group calibration wiring. An independent `agy` review (`0adb5df8`) caught three group-mode blockers and hardening items, all of which were fixed and verified before pushing to `main`. The project is still in development pending physical-device verification. See [the delivery report](DELIVERY.md) for subsequent M7 results.
 
 ## Current Project State
@@ -67,7 +73,7 @@ No database or persistent player records. Preferences use on-device DataStore. [
 
 ## Known Issues / Blockers
 
-- Desktop YOLACT-Edge CPU inference took 400–488 ms (4–5× over the 100 ms freshness budget); phone latency and Android fixture parity remain unverified.
+- The [Galaxy M55 results](tools/candidate-evaluation.md#samsung-sm-m556b-on-android-16) from before the C++ change show five inference profiles passed the reference bounds. With the GPU profile, median live observation age was 293 ms and zero of 57 frames met the 100 ms freshness budget. End-to-end timing after the C++ change remains open.
 - Physical-device verification is open (0 phones attached): offline LAN duel/rematch, NSD-blocked/client-isolation handling, hotspot hosting UX, Filament `TextureView` transparency/layer order/surface recreation, focus-loss held-fire stop, reload deadline sync, reconnect non-replay, and 3×5-minute thermal profiling.
 - Held-out group attribution evaluation (<1% wrong attribution, ≥85% correct attribution) has not been run on real hardware; production stays duel-only.
 - See [DELIVERY.md](DELIVERY.md) for package checks, release limitations and reproducible commands.
@@ -87,11 +93,11 @@ No database or persistent player records. Preferences use on-device DataStore. [
 - **SDK-free JVM suite, distribution, & isolation**: `Remove-Item Env:ANDROID_HOME,Env:ANDROID_SDK_ROOT -ErrorAction SilentlyContinue; .\gradlew.bat -PserverOnly=true :game-core:test :protocol:test :authority:test :transport:test :simulation:test :dedicated:test :dedicated:installDist :dedicated:dependencies --configuration runtimeClasspath --console=plain` — `BUILD SUCCESSFUL` (and CI run `50455034669`: `jvm` 51s).
 - **Model integrity**: `python tools/import_yolact.py` passed (`yolact-edge.tflite` 8,752,416 B, SHA-256, MIT notices).
 - **Independent review**: `agy` read-only review (`0adb5df8`, medium effort) findings remediated and re-verified.
-- **Physical devices**: Not run (0 attached devices).
+- **Physical devices**: No phones were attached during the C++ follow-up. The earlier Galaxy M55 benchmark is recorded in the candidate evaluation.
 
 ## Performance Notes
 
-One eight-player simulated authority run processed 429 requests with p95 latency 1.31 ms, peak eight in flight, and ~1.9 MB used-heap increase. Desktop YOLACT-Edge CPU latency (400–488 ms) exceeds the 100 ms freshness budget. Physical-device frame age, rendering FPS, and thermal metrics remain unmeasured.
+One eight-player simulated authority run processed 429 requests with p95 latency 1.31 ms, peak eight in flight, and ~1.9 MB used-heap increase. Physical-device frame age after the C++ change, rendering FPS, and thermal metrics remain unmeasured.
 
 ## Important Context
 

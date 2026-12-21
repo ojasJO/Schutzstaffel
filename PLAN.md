@@ -93,6 +93,15 @@ Read [PRD.md](PRD.md) first, then this file including the engineering appendix. 
 
 See [delivery evidence and audit limits](DELIVERY.md) and the [clean CI run](https://github.com/ojasJO/Schutzstaffel/actions/runs/50469430931). Physical acceptance checks remain open.
 
+## Follow-up work without phones
+
+The 100 ms observation gate stays in force. The Galaxy M55 GPU profile improved inference, but none of the 57 timed live frames was fresh enough for play. Use the [candidate notes](tools/candidate-evaluation.md) for the measured baseline.
+
+1. Keep lobby commands in sequence when the roster changes. Exercise stale Configure and Start requests, cached retries, and the next valid command through the production room protocol. The authority should validate the roster revision inside its single writer.
+2. Keep the camera error and readiness state tied to the active preview generation. When analysis recovers, clear the previous failure only after the new preview produces an observation. Discard queued UI updates from invalidated previews.
+3. Prepare a smaller standalone LiteRT instance-segmentation profile. Require pinned weights and license, a known-good positive mask and blank control, and desktop repeatability before adding an Android profile. Keep the existing production model and threshold until measurements establish that a replacement preserves mask quality and meets the freshness budget.
+4. Rebuild the APK, run Android lint and unit tests and the SDK-free JVM suite, and audit the rebuilt release. Record which checks ran locally. Leave the offline duel, separate-network play, and group and thermal qualification open until hardware is available.
+
 ## Expected verification commands
 
 Provide these Gradle tasks or document equivalent commands if an existing build uses other names. On Windows replace the wrapper invocation with gradlew.bat. The serverOnly project property is a build convention to implement in M0.

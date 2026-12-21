@@ -1,5 +1,19 @@
 # Development log
 
+## Native YUV preprocessing benchmark
+
+The Android camera analyzer can pack the cropped, rotated YUV frame into the existing model tensor in one JNI call. It reads the camera planes within the frame lease and writes directly to the interpreter's input buffer. The Kotlin implementation uses the same sampling map and remains available as a fallback and debug comparison. See [benchmark commands](tools/yolact-model.md#compare-kotlin-and-c-preprocessing).
+
+On the Windows workstation, a JNI library built from the Android kernel source with MSVC `/O2` passed two host JUnit tests. Kotlin and C++ produced identical tensor bytes across four rotations and two chroma layouts. After warm-up, 50 alternating runs measured Kotlin p50/p95 of 8.257/10.334 ms and C++ p50/p95 of 3.249/4.606 ms. These are synthetic preprocessing timings on one host. Physical-device preprocessing, end-to-end freshness, and sustained behavior remain open.
+
+## Desktop follow-up after the Galaxy M55 benchmark
+
+The [work plan](PLAN.md#follow-up-work-without-phones) covers fixes and verification that can run without phones. The measured M55 profile improved inference but did not produce frames within the 100 ms limit. Keep the existing model and limit while evaluating a smaller, properly licensed instance-segmentation profile.
+
+Stale Start and Configure commands now receive a sequenced rejection from the room authority. The regression test reproduced the missing acknowledgement on the previous code, then passed with the fix as part of `.\gradlew.bat -PserverOnly=true test --console=plain --max-workers=1`. It exercises the stale rejection, cached retry, and next valid command through `RoomHub`.
+
+The Android camera screens ignore results queued for a prior preview generation. Shot, ready, and calibration input check the active generation again when invoked. A recovered preview can clear a previous camera failure when it delivers a current observation. Hardware lifecycle and timing checks remain open.
+
 ## Android presentation integration
 
 The integration branch starts from `3261aa7`. The standalone prototype used a different application ID, packet format, room engine, camera adapter, and model. Its APK cannot join rooms hosted by this implementation. Install the same branch build on both phones. The earlier prototype's test results do not apply to this branch.
@@ -13,7 +27,7 @@ On Android 15 and 16, open **Camera Check** and try a practice shot. Check that 
 ## Build prerequisites
 
 - JDK 21 for Gradle and the dedicated server. Shared modules and Android produce Java 11 bytecode.
-- Android SDK Platform 36, Build Tools 36.0.0, and Platform Tools for Android builds. Set `ANDROID_HOME` to the SDK directory.
+- Android SDK Platform 36, Build Tools 36.0.0, Platform Tools, NDK 30.0.16248370, and SDK CMake 3.22.1 for Android builds. Set `ANDROID_HOME` to the SDK directory.
 - Use the checked-in Gradle 9.6.1 wrapper. On Unix, run `bash gradlew` in place of `.\gradlew.bat`.
 
 ## Verification
