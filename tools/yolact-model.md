@@ -34,3 +34,28 @@ python tools/import_yolact.py --smoke-test
 ```
 
 Desktop inference checks the actual bundle. Phone inference speed, frame alignment, and sustained freshness still require the physical-device runs in the implementation plan.
+
+## Compare Kotlin and C++ preprocessing
+
+Build and install the debug APK. The Android build uses NDK 30.0.16248370 and SDK CMake 3.22.1. The C++ path packs CameraX YUV planes directly into the input tensor inside the frame lease. Kotlin packs the same inputs when the native library or direct buffers are unavailable.
+
+Run the synthetic preprocessing benchmark on the phone. It verifies that both paths produce byte-identical tensors across four rotations and two chroma layouts. Then it reports preprocessing p50 and p95 after warm-up. This mode requires neither camera permission nor a downloaded image. Use `--serial` when multiple ADB devices are attached.
+
+~~~sh
+python -B tools/phone_benchmark.py preprocess
+python -B tools/phone_benchmark.py cpu2 gpu
+~~~
+
+For a live comparison, open **Camera Check** in each run and collect a comparable sample with the same phone, scene and settings. Keep the first run separate from steady-state measurements. Stop the app between runs or relaunch it with the flags below. The debug-only extra selects Kotlin for Camera Check.
+
+~~~sh
+# C++ Camera Check
+adb shell am start -S -n dev.cameramatch.app/.MainActivity
+# Kotlin Camera Check
+adb shell am start -S -n dev.cameramatch.app/.MainActivity --ez benchmark_kotlin_yuv true
+# After each run, capture and summarize the log
+adb logcat -d -s CameraTiming:D > camera-timing.log
+python -B tools/phone_benchmark.py --timing-log camera-timing.log
+~~~
+
+The summary groups frames by inference backend, preprocessing path, and timestamp source. A capture timestamp measures camera-to-delivery age. An arrival timestamp measures analysis-to-delivery when the camera clock cannot be compared. Compare age and freshness alongside preprocessing p95. The 100 ms limit, model weights, and detection rules are the same in both runs.

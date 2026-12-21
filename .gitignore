@@ -1,6 +1,7 @@
 /AGENTS.md
 /.serena/
 /.gradle/
+**/.cxx/
 /.kotlin/
 /.idea/
 /.claude-flow/
@@ -15,3 +16,5 @@
 /dist/
 /plan.txt
 *.p12
+/hs_err_pid*.log
+/replay_pid*.log

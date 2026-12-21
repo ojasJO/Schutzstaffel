@@ -3,6 +3,7 @@ package dev.cameramatch.app
 import android.app.Instrumentation
 import android.os.Bundle
 import android.os.SystemClock
+import dev.cameramatch.vision.YuvPackingBenchmark
 import org.tensorflow.lite.Interpreter
 import org.tensorflow.lite.gpu.GpuDelegate
 import java.nio.ByteBuffer
@@ -18,7 +19,7 @@ class VisionBenchmark : Instrumentation() {
     }
 
     override fun onStart() {
-        val result = runCatching { measure() }
+        val result = runCatching { if (profile == "preprocess") YuvPackingBenchmark.run() else measure() }
         finish(if (result.isSuccess) -1 else 0, Bundle().apply {
             putString("result", result.getOrElse { it.toString() })
         })

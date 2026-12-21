@@ -57,20 +57,36 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
         val worker = Executors.newSingleThreadExecutor()
         val model = AtomicReference<YolactModel>()
         var disposed = false
-        val camera = CameraSession(preview, activity, { status = it }, worker) { frame ->
+        val camera = CameraSession(preview, activity, {
+            status = it
+            if (it != CameraStatus.Streaming) observation = null
+        }, worker) { frame ->
             val engine = model.get()
             val output = engine?.observe(frame)
-            if (BuildConfig.DEBUG && output != null) {
-                val ageMs = (SystemClock.elapsedRealtimeNanos() - output.sceneTimeNanos) / 1_000_000
-                android.util.Log.d("CameraTiming", "${engine.backend} age=$ageMs inference=${output.inferenceNanos / 1_000_000}")
-            }
             if (output != null) activity.mainExecutor.execute {
-                if (!disposed) observation = output
+                if (!disposed && output.transformGeneration == session?.previewGeneration) {
+                    observation = output
+                    if (BuildConfig.DEBUG) output.timing?.let { timing ->
+                        val delivered = SystemClock.elapsedRealtimeNanos()
+                        android.util.Log.d(
+                            "CameraTiming",
+                            "${engine.backend} native=${timing.nativePacking} clock=${if (timing.captureTimestampKnown) "capture" else "arrival"}" +
+                                " age_us=${(delivered - output.sceneTimeNanos) / 1_000}" +
+                                " before_analysis_us=${timing.beforeAnalysisNanos / 1_000}" +
+                                " preprocess_us=${timing.preprocessNanos / 1_000}" +
+                                " inference_us=${output.inferenceNanos / 1_000}" +
+                                " decode_us=${timing.decodeNanos / 1_000}" +
+                                " appearance_us=${timing.appearanceNanos / 1_000}" +
+                                " delivery_us=${(delivered - output.completedAtNanos) / 1_000}",
+                        )
+                    }
+                }
             }
         }
         session = camera
         worker.execute {
-            val initialized = runCatching { YolactModel.open(activity.assets) }
+            val allowNativePacking = !BuildConfig.DEBUG || !activity.intent.getBooleanExtra("benchmark_kotlin_yuv", false)
+            val initialized = runCatching { YolactModel.open(activity.assets, allowNativePacking) }
             model.set(initialized.getOrNull())
             activity.mainExecutor.execute {
                 if (!disposed) modelStatus = if (initialized.isSuccess) "" else "Local camera model unavailable."

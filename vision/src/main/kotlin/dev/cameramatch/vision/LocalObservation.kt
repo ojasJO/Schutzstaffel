@@ -65,6 +65,15 @@ class PersonMask(
     }
 }
 
+data class VisionTiming(
+    val beforeAnalysisNanos: Long,
+    val preprocessNanos: Long,
+    val decodeNanos: Long,
+    val appearanceNanos: Long,
+    val nativePacking: Boolean,
+    val captureTimestampKnown: Boolean,
+)
+
 class LocalObservation(
     val frameId: Long,
     val sceneTimeNanos: Long,
@@ -78,6 +87,7 @@ class LocalObservation(
     masks: List<PersonMask>,
     val crowded: Boolean = false,
     features: List<TorsoFeature?> = emptyList(),
+    val timing: VisionTiming? = null,
 ) {
     val masks = masks.toList()
     val features = features.toList()

@@ -3,7 +3,6 @@ package dev.cameramatch.vision
 import android.content.res.AssetManager
 import android.os.Build
 import android.os.SystemClock
-import dev.cameramatch.camera.CameraCrop
 import dev.cameramatch.camera.CameraFrame
 import dev.cameramatch.camera.CameraTimestampDomain
 import org.tensorflow.lite.DataType
@@ -24,6 +23,7 @@ interface FrameObserver : AutoCloseable {
 class YolactModel private constructor(
     private val interpreter: Interpreter,
     private val gpu: GpuDelegate?,
+    private val allowNativePacking: Boolean,
 ) : FrameObserver {
     val backend = if (gpu == null) "CPU" else "GPU"
     private val input = allocate(InputSide * InputSide * 3)
@@ -39,15 +39,8 @@ class YolactModel private constructor(
     private val inputScale = interpreter.getInputTensor(0).quantizationParams().scale
     private val inputZero = interpreter.getInputTensor(0).quantizationParams().zeroPoint
     private val quantized = YolactDecoder.quantizedLookup(inputScale, inputZero)
-    // Keep letterbox pixels across frames. Bulk upload avoids three direct-buffer calls per pixel.
-    private val packed = ByteArray(input.capacity())
-    private var previousTransform: PixelTransform? = null
-    private var previousCrop: CameraCrop? = null
-    private val pixels = IntArray(InputSide * InputSide)
-    private val sourceXs = IntArray(pixels.size)
-    private val sourceYs = IntArray(pixels.size)
-    private var samples = 0
-    private val planeBytes = Array(3) { ByteArray(0) }
+    private val packer = YuvPacker(InputSide, quantized)
+    private var usedNativePacking = false
 
     init {
         require(interpreter.inputTensorCount == 1 && interpreter.outputTensorCount == 4)
@@ -68,6 +61,7 @@ class YolactModel private constructor(
 
     @Synchronized
     override fun observe(frame: CameraFrame): LocalObservation? {
+        val startedAt = SystemClock.elapsedRealtimeNanos()
         val preview = frame.preview ?: return null
         val matrix = FloatArray(9)
         preview.analysisToPreview.getValues(matrix)
@@ -86,6 +80,7 @@ class YolactModel private constructor(
         interpreter.runForMultipleInputsOutputs(arrayOf(input), outputs)
         val inferenceEnd = SystemClock.elapsedRealtimeNanos()
         val decoded = YolactDecoder.decode(boxValues, scoreValues, prototypeValues, coefficientValues)
+        val decodedAt = SystemClock.elapsedRealtimeNanos()
         val features = decoded.masks.map { mask ->
             torsoFeature(mask) { mx, my ->
                 val ix = ((mx + 0.5) * InputSide / MaskSide).toInt()
@@ -108,11 +103,16 @@ class YolactModel private constructor(
         } else {
             frame.arrivedAtNanos
         }
+        val completedAt = SystemClock.elapsedRealtimeNanos()
         return LocalObservation(
-            frame.id, sceneTime, SystemClock.elapsedRealtimeNanos(), inferenceEnd - inferenceStart,
+            frame.id, sceneTime, completedAt, inferenceEnd - inferenceStart,
             preview.generation, preview.width, preview.height,
             "${frame.crop.width}×${frame.crop.height} · ${frame.rotationDegrees}°",
             previewToMask, decoded.masks, decoded.crowded, features,
+            VisionTiming(
+                startedAt - sceneTime, inferenceStart - startedAt, decodedAt - inferenceEnd,
+                completedAt - decodedAt, usedNativePacking, frame.timestampDomain == CameraTimestampDomain.REALTIME,
+            ),
         )
     }
 
@@ -134,57 +134,15 @@ class YolactModel private constructor(
         }
         val transform = modelToRotated.then(rotatedToAnalysis)
         val (luma, cb, cr) = frame.planes
-        if (previousTransform != transform || previousCrop != crop) rebuildSamples(transform, crop)
-        // Copy each plane within the frame lease. No direct-buffer calls in the pixel loop.
-        for (i in 0..2) {
-            val buffer = frame.planes[i].buffer.duplicate()
-            buffer.rewind()
-            if (planeBytes[i].size != buffer.limit()) planeBytes[i] = ByteArray(buffer.limit())
-            buffer.get(planeBytes[i])
-        }
-        val (yBytes, uBytes, vBytes) = planeBytes
-        for (i in 0 until samples) {
-            val sx = sourceXs[i]
-            val sy = sourceYs[i]
-            val offset = pixels[i]
-            val yy = (yBytes[sy * luma.rowStride + sx * luma.pixelStride].toInt() and 255) - 16
-            val u = (uBytes[(sy / 2) * cb.rowStride + (sx / 2) * cb.pixelStride].toInt() and 255) - 128
-            val v = (vBytes[(sy / 2) * cr.rowStride + (sx / 2) * cr.pixelStride].toInt() and 255) - 128
-            // Limited-range BT.601 in the pinned model's BGR channel order.
-            val l = 298 * yy.coerceAtLeast(0)
-            packed[offset] = quantized[((l + 516 * u + 128) shr 8).coerceIn(0, 255)]
-            packed[offset + 1] = quantized[((l - 100 * u - 208 * v + 128) shr 8).coerceIn(0, 255)]
-            packed[offset + 2] = quantized[((l + 409 * v + 128) shr 8).coerceIn(0, 255)]
-        }
-        input.clear()
-        input.put(packed)
-        input.rewind()
+        usedNativePacking = packer.pack(
+            crop, transform,
+            YuvPacker.Plane(luma.buffer, luma.rowStride, luma.pixelStride),
+            YuvPacker.Plane(cb.buffer, cb.rowStride, cb.pixelStride),
+            YuvPacker.Plane(cr.buffer, cr.rowStride, cr.pixelStride),
+            input,
+            useNative = allowNativePacking && NativeYuv.available,
+        )
         return transform
-    }
-
-    private fun rebuildSamples(transform: PixelTransform, crop: CameraCrop) {
-        packed.fill(quantized[114])
-        samples = 0
-        var offset = 0
-        for (y in 0 until InputSide) {
-            var sourceX = transform.xx * 0.5 + transform.xy * (y + 0.5) + transform.offsetX
-            var sourceY = transform.yx * 0.5 + transform.yy * (y + 0.5) + transform.offsetY
-            for (x in 0 until InputSide) {
-                val sx = floor(sourceX).toInt()
-                val sy = floor(sourceY).toInt()
-                if (sx in crop.left until crop.right && sy in crop.top until crop.bottom) {
-                    pixels[samples] = offset
-                    sourceXs[samples] = sx
-                    sourceYs[samples] = sy
-                    samples++
-                }
-                offset += 3
-                sourceX += transform.xx
-                sourceY += transform.yx
-            }
-        }
-        previousTransform = transform
-        previousCrop = crop
     }
 
     @Synchronized
@@ -209,7 +167,7 @@ class YolactModel private constructor(
         private fun allocate(size: Int) = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
 
         /** Open, observe and close on the same single-threaded worker. */
-        fun open(assets: AssetManager): YolactModel {
+        fun open(assets: AssetManager, allowNativePacking: Boolean = true): YolactModel {
             val manifest = Properties().apply {
                 assets.open("models/yolact-edge.properties").use { load(it) }
             }
@@ -222,23 +180,23 @@ class YolactModel private constructor(
             // Only opt in the device profile measured against the desktop reference.
             if (Build.MODEL == "SM-M556B" && Build.VERSION.SDK_INT == 36) {
                 try {
-                    return warm(model, GpuDelegate())
+                    return warm(model, GpuDelegate(), allowNativePacking)
                 } catch (_: RuntimeException) {
                     model.rewind()
                 } catch (_: LinkageError) {
                     model.rewind()
                 }
             }
-            return warm(model, null)
+            return warm(model, null, allowNativePacking)
         }
 
-        private fun warm(model: ByteBuffer, gpu: GpuDelegate?): YolactModel {
+        private fun warm(model: ByteBuffer, gpu: GpuDelegate?, allowNativePacking: Boolean): YolactModel {
             var runtime: Interpreter? = null
             try {
                 val options = Interpreter.Options().setNumThreads(if (gpu == null) 2 else 4).setUseXNNPACK(true)
                 if (gpu != null) options.addDelegate(gpu)
                 runtime = Interpreter(model, options)
-                return YolactModel(runtime, gpu).apply {
+                return YolactModel(runtime, gpu, allowNativePacking).apply {
                     repeat(input.capacity()) { input.put(quantized[114]) }
                     input.rewind()
                     interpreter.runForMultipleInputsOutputs(arrayOf(input), outputs)

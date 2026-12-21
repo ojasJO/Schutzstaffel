@@ -22,6 +22,8 @@ def audit(apk, aapt):
         names = archive.namelist()
         if len(names) != len(set(names)):
             raise ValueError("Duplicate APK entries")
+        if "lib/arm64-v8a/libcamera_match_yuv.so" not in names:
+            raise ValueError("Missing arm64 camera preprocessing library")
         prefix = "assets/models/"
         metadata = (ASSETS / "yolact-edge.properties").read_bytes()
         if archive.read(prefix + "yolact-edge.properties") != metadata:
@@ -43,7 +45,7 @@ def audit(apk, aapt):
             if not re.fullmatch(r"classes\d*\.dex", name):
                 continue
             dex_count += 1
-            for marker in (b"VisionBenchmark", b"FakeVision", b"FakeDetector", b"DebugTarget", b"selectDebugTarget",
+            for marker in (b"VisionBenchmark", b"YuvPackingBenchmark", b"FakeVision", b"FakeDetector", b"DebugTarget", b"selectDebugTarget",
                            b"TrustAllCerts", b"InsecureTrustManager", b"FirebaseModelDownloader",
                            b"org/bouncycastle/est/jcajce/JcaJceUtils",
                            b"com/google/android/gms/tflite"):
