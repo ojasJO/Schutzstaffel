@@ -4,6 +4,7 @@ import dev.cameramatch.core.Command
 import dev.cameramatch.core.GameEvent
 import dev.cameramatch.core.GameReducer
 import dev.cameramatch.core.Phase
+import dev.cameramatch.core.Reason
 import dev.cameramatch.core.Reply
 import dev.cameramatch.core.RoomInput
 import dev.cameramatch.core.RoomState
@@ -31,7 +32,12 @@ class SessionHandle internal constructor(val slot: Int, val generation: Long)
 data class SessionWelcome(val session: SessionHandle, val reconnectToken: String, val snapshot: RoomState)
 data class RoomUpdate(val state: RoomState, val events: List<GameEvent>)
 
-data class CommandRequest(val matchId: Long, val sequence: Long, val command: Command)
+data class CommandRequest(
+    val matchId: Long,
+    val sequence: Long,
+    val command: Command,
+    val expectedRosterRevision: Long? = null,
+)
 enum class CommandStatus { PROCESSED, INVALID_SESSION, STALE_MATCH, INVALID_SEQUENCE, FORGOTTEN_SEQUENCE }
 enum class CommandGuardRejection { GROUP_UNQUALIFIED }
 data class CommandResponse(
@@ -101,8 +107,13 @@ class RoomAuthority(
         if (request.sequence <= session.highWater) return@submit denied(CommandStatus.FORGOTTEN_SEQUENCE)
         if (request.sequence - session.highWater != 1L) return@submit denied(CommandStatus.INVALID_SEQUENCE)
 
-        val guardRejection = guardCommand(state, handle.slot, request.command)
-        val reply = if (guardRejection == null) reduce(RoomInput.Action(handle.slot, request.command), at) else null
+        val staleRoster = request.expectedRosterRevision?.let { it != state.rosterRevision } == true
+        val guardRejection = if (staleRoster) null else guardCommand(state, handle.slot, request.command)
+        val reply = when {
+            staleRoster -> Reply(false, Reason.STALE_ROSTER)
+            guardRejection != null -> null
+            else -> reduce(RoomInput.Action(handle.slot, request.command), at)
+        }
         val acknowledgement = CommandResponse(
             request.sequence, CommandStatus.PROCESSED, reply, state.revision, guardRejection,
         )

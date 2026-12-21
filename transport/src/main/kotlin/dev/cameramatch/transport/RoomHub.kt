@@ -173,7 +173,7 @@ class RoomHub(
         private fun applyCommand(room: ManagedRoom, handle: SessionHandle, message: ClientEnvelope) {
             var match = message.controlMatchId
             var sequence = message.controlSequence
-            val state = room.authority.snapshot
+            var expectedRosterRevision: Long? = null
             val command = when (message.bodyCase) {
                 ClientEnvelope.BodyCase.READY -> message.ready.let {
                     Command.Ready(it.rosterRevision, it.cameraReady && it.modelReady)
@@ -182,13 +182,13 @@ class RoomHub(
                     Command.CalibrationStatus(it.rosterRevision, it.stage, it.result == CalibrationResult.CALIBRATION_RESULT_READY)
                 }
                 ClientEnvelope.BodyCase.START_CALIBRATION -> {
-                    if (message.startCalibration.rosterRevision != state.rosterRevision) return error(RejectionReason.REJECTION_REASON_STALE_ROSTER)
+                    expectedRosterRevision = message.startCalibration.rosterRevision
                     Command.Start
                 }
                 ClientEnvelope.BodyCase.CONFIGURE_ROOM -> {
                     val wanted = message.configureRoom
-                    if (wanted.rosterRevision != state.rosterRevision) return error(RejectionReason.REJECTION_REASON_STALE_ROSTER)
                     val rules = wanted.rules.core() ?: return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
+                    expectedRosterRevision = wanted.rosterRevision
                     Command.Configure(rules, wanted.teamsList.associate { it.slot to it.team })
                 }
                 ClientEnvelope.BodyCase.SHOT -> message.shot.let {
@@ -207,7 +207,8 @@ class RoomHub(
                 else -> return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
             }
             val id = match.toLongOrNull() ?: return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
-            val reply = room.authority.command(handle, CommandRequest(id, sequence, command)).get(5, TimeUnit.SECONDS)
+            val request = CommandRequest(id, sequence, command, expectedRosterRevision)
+            val reply = room.authority.command(handle, request).get(5, TimeUnit.SECONDS)
             if (reply.status == CommandStatus.PROCESSED) {
                 if (processedMatch != id) { processedMatch = id; lastProcessed = 0 }
                 lastProcessed = maxOf(lastProcessed, sequence)

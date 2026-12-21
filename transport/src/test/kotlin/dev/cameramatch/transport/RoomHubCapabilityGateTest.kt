@@ -55,6 +55,54 @@ class RoomHubCapabilityGateTest {
     }
 
     @Test
+    fun staleLobbyCommandsAreAcknowledgedAndDoNotBlockTheNextCommand() {
+        RoomHub(Hosting.LAN, clock = AuthorityClock { 0L }).use { hub ->
+            val host = TestPeer(hub)
+            host.send { setHello(Hello.newBuilder().setBuild(1)) }
+            host.send { setCreateRoom(CreateRoom.getDefaultInstance()) }
+            val initial = host.latestSnapshot()
+            val invite = checkNotNull(hub.invitation(host.peer))
+            val guest = TestPeer(hub)
+            guest.send { setHello(Hello.newBuilder().setBuild(1)) }
+            guest.send { setJoin(Join.newBuilder().setRoomId(invite.id).setInvitation(ByteString.copyFromUtf8(invite.invitation))) }
+            val current = host.latestSnapshot()
+            assertTrue(current.rosterRevision > initial.rosterRevision)
+
+            fun staleConfigure() = host.send {
+                controlMatchId = current.matchId
+                controlSequence = 1
+                setConfigureRoom(ConfigureRoom.newBuilder().setRosterRevision(initial.rosterRevision)
+                    .setRules(current.rules.toBuilder().setDurationMs(180_000)))
+            }
+            staleConfigure()
+            val rejected = host.latestCommandResult()
+            assertEquals(1L, rejected.sequence)
+            assertEquals(RejectionReason.REJECTION_REASON_STALE_ROSTER, rejected.reason)
+            staleConfigure()
+            assertEquals(rejected, host.latestCommandResult())
+            assertEquals(current.rules, host.latestSnapshot().rules)
+
+            host.send {
+                controlMatchId = current.matchId
+                controlSequence = 2
+                setStartCalibration(StartCalibration.newBuilder().setRosterRevision(initial.rosterRevision))
+            }
+            assertEquals(2L, host.latestCommandResult().sequence)
+            assertEquals(RejectionReason.REJECTION_REASON_STALE_ROSTER, host.latestCommandResult().reason)
+
+            host.send {
+                controlMatchId = current.matchId
+                controlSequence = 3
+                setConfigureRoom(ConfigureRoom.newBuilder().setRosterRevision(current.rosterRevision)
+                    .setRules(current.rules.toBuilder().setDurationMs(180_000)))
+            }
+            assertEquals(3L, host.latestCommandResult().sequence)
+            assertTrue(host.latestCommandResult().accepted)
+            assertEquals(180_000, host.latestSnapshot().rules.durationMs)
+        }
+    }
+
+    @Test
     fun defaultRoomHubIsDuelOnlyAndPreservesOldMinorZeroClients() {
         val clock = AtomicLong(0)
         RoomHub(Hosting.LAN, clock = AuthorityClock(clock::get)).use { hub ->
