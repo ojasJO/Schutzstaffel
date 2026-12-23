@@ -64,6 +64,7 @@ internal object YolactDecoder {
         scoreValues: FloatBuffer,
         prototypeValues: FloatBuffer,
         coefficientValues: FloatBuffer,
+        duelOnly: Boolean = false,
     ): DecodedPeople {
         val candidates = ArrayList<Detection>()
         for (i in 0 until Anchors) {
@@ -80,6 +81,7 @@ internal object YolactDecoder {
         val selected = ArrayList<Detection>()
         for (candidate in candidates) {
             if (selected.none { it.overlap(candidate) > NmsIouThreshold }) selected.add(candidate)
+            if (duelOnly && selected.size == 2) return DecodedPeople(emptyList(), crowded = true)
             if (selected.size > MaximumMasks) break
         }
         val crowded = selected.size > MaximumMasks

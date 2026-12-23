@@ -45,6 +45,7 @@ import dev.cameramatch.protocol.RoomPhase
 import dev.cameramatch.protocol.TeamAssignment
 import dev.cameramatch.vision.EnrollmentSample
 import dev.cameramatch.vision.ObservationRing
+import dev.cameramatch.vision.ObservationMode
 import dev.cameramatch.vision.Point
 import dev.cameramatch.vision.ReticleResult
 import dev.cameramatch.vision.TorsoView
@@ -136,7 +137,7 @@ internal fun MatchScreen(
     Surface(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
             if (showCamera) {
-                MatchCamera(activity, frames, onSession = { cameraSession = it }, onStatus = { failure ->
+                MatchCamera(activity, frames, groupMode, onSession = { cameraSession = it }, onStatus = { failure ->
                     modelFailure = failure
                     if (failure != null) lastFreshMs = Long.MIN_VALUE
                 }) { activeGeneration ->
@@ -484,11 +485,17 @@ private fun InviteScanner(activity: ComponentActivity, onInvite: (LanInvitation)
 private fun MatchCamera(
     activity: ComponentActivity,
     frames: ObservationRing,
+    groupMode: Boolean,
     onSession: (CameraSession?) -> Unit,
     onStatus: (String?) -> Unit,
     onFrame: (Long) -> Unit,
 ) {
     val preview = remember { PreviewView(activity) }
+    val mode = if (groupMode) ObservationMode.GROUP else ObservationMode.DUEL
+    val analysisMode = remember { AtomicReference(mode) }
+    SideEffect {
+        if (analysisMode.getAndSet(mode) != mode) frames.invalidate(SystemClock.elapsedRealtimeNanos())
+    }
     val frameCallback by rememberUpdatedState(onFrame)
     val statusCallback by rememberUpdatedState(onStatus)
     DisposableEffect(preview) {
@@ -499,11 +506,14 @@ private fun MatchCamera(
         session = CameraSession(preview, activity, { status ->
             if (status is CameraStatus.Failed) statusCallback(status.reason)
         }, worker) { frame ->
-            val result = model.get()?.observe(frame)
-            if (result != null && frames.record(result, session.previewGeneration)) {
+            val frameMode = analysisMode.get()
+            val result = model.get()?.observe(frame, frameMode)
+            if (result != null && frameMode == analysisMode.get() && frames.record(result, session.previewGeneration)) {
                 activity.mainExecutor.execute {
                     val currentGeneration = session.previewGeneration
-                    if (!disposed && currentGeneration != null && currentGeneration == result.transformGeneration) {
+                    if (!disposed && currentGeneration != null && currentGeneration == result.transformGeneration &&
+                        frameMode == analysisMode.get()
+                    ) {
                         statusCallback(null)
                         frameCallback(currentGeneration)
                     }
