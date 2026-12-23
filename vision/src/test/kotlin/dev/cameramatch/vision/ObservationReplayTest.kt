@@ -114,6 +114,54 @@ class ObservationReplayTest {
         assertEquals(ReticleResult.NO_TARGET, assessReticle(thin, Point(Double.NaN, 500.0), ms(20), 1))
     }
 
+    @Test
+    fun aRoundWaitsForTheFrameThatWasOnScreenAndNeverUsesALaterOne() {
+        val ring = ObservationRing()
+        // The M55 needs about 240 ms per frame, so the frame on screen finishes after the round.
+        assertTrue(ring.record(snapshot(1, 700, 940), 1))
+        assertSame(ShotMatch.Waiting, ring.match(ms(1_000), 1, ms(1_000)))
+        val seen = snapshot(2, 860, 1_100)
+        assertTrue(ring.record(seen, 1))
+        assertSame(ShotMatch.Waiting, ring.match(ms(1_000), 1, ms(1_150)))
+        val later = snapshot(3, 1_001, 1_240, masks = listOf(mask(100) { _, _ -> true }))
+        assertTrue(ring.record(later, 1))
+        // The result does not count before the model has finished it.
+        assertSame(ShotMatch.Waiting, ring.match(ms(1_000), 1, ms(1_239)))
+        assertSame(seen, found(ring.match(ms(1_000), 1, ms(1_240))))
+        assertEquals(ReticleResult.NO_TARGET, assessShot(ring.match(ms(1_000), 1, ms(1_240)), 1))
+    }
+
+    @Test
+    fun aRoundWithoutAFrameNearTheDisplayedSceneMissesAfterABoundedWait() {
+        val person = listOf(mask(100) { _, _ -> true })
+        val old = ObservationRing()
+        assertTrue(old.record(snapshot(1, 819, 900, masks = person), 1))
+        assertSame(ShotMatch.Waiting, old.match(ms(1_000), 1, ms(1_499)))
+        assertSame(ShotMatch.Missed, old.match(ms(1_000), 1, ms(1_500)))
+        assertEquals(ReticleResult.STALE, assessShot(old.match(ms(1_000), 1, ms(1_500)), 1))
+
+        val oldest = ObservationRing()
+        assertTrue(oldest.record(snapshot(1, 820, 900, masks = person), 1))
+        assertEquals(ReticleResult.VISIBLE_PERSON, assessShot(oldest.match(ms(1_000), 1, ms(1_500)), 1))
+
+        val onlyLater = ObservationRing()
+        assertTrue(onlyLater.record(snapshot(1, 1_001, 1_100, masks = person), 1))
+        assertSame(ShotMatch.Missed, onlyLater.match(ms(1_000), 1, ms(1_100)))
+    }
+
+    @Test
+    fun aPanPauseOrPreviewChangeBeforeTheDecisionCancelsTheTarget() {
+        fun ring() = ObservationRing().apply { assertTrue(record(snapshot(1, 930, 1_100), 1)) }
+        assertTrue(ring().match(ms(1_000), 1, ms(1_100)) is ShotMatch.Found)
+        assertSame(ShotMatch.Missed, ring().apply { markRapidMotion(ms(1_050)) }.match(ms(1_000), 1, ms(1_100)))
+        assertSame(ShotMatch.Missed, ring().apply { invalidate(ms(1_050)) }.match(ms(1_000), 1, ms(1_100)))
+        assertSame(ShotMatch.Missed, ring().match(ms(1_000), 2, ms(1_100)))
+        val moved = ring().apply { assertTrue(record(snapshot(2, 1_110, 1_200, generation = 2), 2)) }
+        assertSame(ShotMatch.Missed, moved.match(ms(1_000), 1, ms(1_200)))
+    }
+
+    private fun found(match: ShotMatch) = (match as ShotMatch.Found).observation
+
     private fun snapshot(
         id: Long,
         scene: Long,

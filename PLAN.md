@@ -99,7 +99,7 @@ The 100 ms observation gate stays in force. All 57 measured Galaxy M55 observati
 
 1. Keep lobby commands in sequence when the roster changes. Exercise stale Configure and Start requests, cached retries, and the next valid command through the production room protocol. The authority should validate the roster revision inside its single writer.
 2. Keep the camera error and readiness state tied to the active preview generation. When analysis recovers, clear the previous failure only after the new preview produces an observation. Discard queued UI updates from invalidated previews.
-3. Prepare a smaller standalone LiteRT instance-segmentation profile. Require pinned weights and license, a known-good positive mask and blank control, and desktop repeatability before adding an Android profile. Keep the existing production model and threshold until measurements establish that a replacement preserves mask quality and meets the freshness budget.
+3. Prepare a smaller standalone LiteRT instance-segmentation profile. Require pinned weights and license, a known-good positive mask and blank control, and desktop repeatability before adding an Android profile. Keep the existing production model and threshold until measurements establish that a replacement preserves mask quality and meets the freshness budget. The desktop part is done: [wide inputs derived from the pinned weights](tools/candidate-evaluation.md#smaller-inputs-from-the-same-weights) can be loaded in debug builds. On the M55 they are faster but still miss the budget, because the camera delay alone uses it. Judging mask quality with real players is open.
 4. Rebuild the APK, run Android lint and unit tests and the SDK-free JVM suite, and audit the rebuilt release. Record which checks ran locally. Leave the offline duel, separate-network play, and group and thermal qualification open until hardware is available.
 
 ## Expected verification commands
@@ -194,6 +194,8 @@ Use the centre pixel plus a small circular neighbourhood to suppress noisy edges
 Capture input on a monotonic clock. Camera capture, analysis completion and actual display presentation are separate times. A smooth 60 Hz UI does not imply 60 fresh masks each second. Record frame arrival, inference completion and input timestamps. Check the camera timestamp domain before comparing it with elapsedRealtimeNanos. If unknown, estimate from frame arrival and measure error, or use a timestamped custom preview compositor for stricter alignment.
 
 For the prototype, select the newest completed observation consistent with the estimated displayed frame. Start with a 100 ms maximum age and reject observations after rapid pans or transform changes. If stale, the shot consumes ammo and has no target. Never wait indefinitely for a later frame or reuse a future observation to grant damage. For sustained automatic fire, re-evaluate every round. Track age-related misses separately. At 10 inferences per second the interval alone is 100 ms, so low-end devices may fail the freshness gate. Tune with replay measurements before widening it.
+
+Debug builds that use a derived model size test a different rule for duels. A shot waits at most 500 ms for the frame nearest the displayed scene, and that frame must be within 100 ms of the scene and no newer than the shot. The [delayed hit notes](tools/yolact-model.md#delayed-hits-in-debug-builds) give the details. The rule above still governs release builds.
 
 ## D. Hosting, discovery and deployment
 

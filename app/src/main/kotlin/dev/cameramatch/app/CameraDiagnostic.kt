@@ -70,14 +70,15 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                         val delivered = SystemClock.elapsedRealtimeNanos()
                         android.util.Log.d(
                             "CameraTiming",
-                            "${engine.backend} native=${timing.nativePacking} clock=${if (timing.captureTimestampKnown) "capture" else "arrival"}" +
+                            "${engine.backend} input=${engine.inputSize} native=${timing.nativePacking} clock=${if (timing.captureTimestampKnown) "capture" else "arrival"}" +
                                 " age_us=${(delivered - output.sceneTimeNanos) / 1_000}" +
                                 " before_analysis_us=${timing.beforeAnalysisNanos / 1_000}" +
                                 " preprocess_us=${timing.preprocessNanos / 1_000}" +
                                 " inference_us=${output.inferenceNanos / 1_000}" +
                                 " decode_us=${timing.decodeNanos / 1_000}" +
                                 " appearance_us=${timing.appearanceNanos / 1_000}" +
-                                " delivery_us=${(delivered - output.completedAtNanos) / 1_000}",
+                                " delivery_us=${(delivered - output.completedAtNanos) / 1_000}" +
+                                " people=${output.masks.size}",
                         )
                     }
                 }
@@ -85,8 +86,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
         }
         session = camera
         worker.execute {
-            val allowNativePacking = !BuildConfig.DEBUG || !activity.intent.getBooleanExtra("benchmark_kotlin_yuv", false)
-            val initialized = runCatching { YolactModel.open(activity.assets, allowNativePacking) }
+            val initialized = runCatching { openVisionModel(activity) }
             model.set(initialized.getOrNull())
             activity.mainExecutor.execute {
                 if (!disposed) modelStatus = if (initialized.isSuccess) "" else "Local camera model unavailable."
@@ -131,12 +131,14 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
             val span = 12.dp.toPx()
             drawLine(color, center.copy(x = center.x - span), center.copy(x = center.x + span), 2.dp.toPx())
             drawLine(color, center.copy(y = center.y - span), center.copy(y = center.y + span), 2.dp.toPx())
-            if (BuildConfig.DEBUG && live != ReticleResult.STALE) {
-                observation?.let { frame ->
+            if (BuildConfig.DEBUG) {
+                // Yellow outlines are too old to play with. They stay visible so that mask quality can be checked.
+                val outline = if (live == ReticleResult.STALE) Color.Yellow else Color.Cyan
+                observation?.takeIf { it.transformGeneration == session?.previewGeneration }?.let { frame ->
                     frame.previewToMask.inverse()?.let { toPreview ->
                         for (mask in frame.masks) mask.boundaries { x, y ->
                             val p = toPreview.map(Point(x + 0.5, y + 0.5))
-                            drawCircle(Color.Cyan, 1.5.dp.toPx(), Offset(p.x.toFloat(), p.y.toFloat()))
+                            drawCircle(outline, 1.5.dp.toPx(), Offset(p.x.toFloat(), p.y.toFloat()))
                         }
                     }
                 }

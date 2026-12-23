@@ -12,9 +12,11 @@ import java.nio.ByteOrder
 /** Explicit adb-only benchmark. No camera access or changes to gameplay. */
 class VisionBenchmark : Instrumentation() {
     private lateinit var profile: String
+    private var candidate: String? = null
 
     override fun onCreate(arguments: Bundle) {
         profile = arguments.getString("profile") ?: "cpu2"
+        candidate = arguments.getString("candidate")
         start()
     }
 
@@ -29,9 +31,12 @@ class VisionBenchmark : Instrumentation() {
 
     @Suppress("DEPRECATION")
     private fun measure(): String {
-        val model = targetContext.assets.open("models/yolact-edge.tflite").use { it.readBytes() }
+        val size = candidate
+        val model = if (size == null) targetContext.assets.open("models/yolact-edge.tflite").use { it.readBytes() }
+        else targetContext.filesDir.resolve("yolact-edge-$size.tflite").readBytes()
+        val (width, height) = size?.split("x")?.map(String::toInt) ?: listOf(550, 550)
         val fixture = targetContext.filesDir.resolve("person.bgr").readBytes()
-        require(fixture.size == 550 * 550 * 3)
+        require(fixture.size == width * height * 3)
         val input = buffer(fixture.size)
         val gpu = if (profile == "gpu") GpuDelegate() else null
         try {
@@ -57,27 +62,35 @@ class VisionBenchmark : Instrumentation() {
                 }
                 input.put(ByteArray(fixture.size) { -128 })
                 invoke()
+                val anchors = runtime.getOutputTensor(0).shape()[1]
+                val (_, maskHeight, maskWidth) = runtime.getOutputTensor(2).shape()
                 val scores = outputs.getValue(1).asFloatBuffer()
-                val blank = (0 until 19248).maxOf { scores[it] }
+                val blank = (0 until anchors).maxOf { scores[it] }
                 input.rewind()
                 input.put(fixture)
                 invoke()
                 val times = List(10) { invoke() }
-                val best = (0 until 19248).maxBy { scores[it] }
+                val best = (0 until anchors).maxBy { scores[it] }
                 val boxes = outputs.getValue(0).asFloatBuffer()
                 val proto = outputs.getValue(2).asFloatBuffer()
                 val coeff = outputs.getValue(3).asFloatBuffer()
-                val (left, top, right, bottom) = List(4) { (boxes[best * 4 + it] * 138).toInt().coerceIn(0, 138) }
+                // Boxes are pixels divided by 550 at every input size.
+                val (left, top, right, bottom) = List(4) {
+                    val (input, mask) = if (it % 2 == 0) width to maskWidth else height to maskHeight
+                    (boxes[best * 4 + it] * 550 / input * mask).toInt().coerceIn(0, mask)
+                }
                 fun inside(x: Int, y: Int): Boolean {
                     if (x !in left until right || y !in top until bottom) return false
                     var sum = 0f
-                    for (k in 0..31) sum += proto[(y * 138 + x) * 32 + k] * coeff[best * 32 + k]
+                    for (k in 0..31) sum += proto[(y * maskWidth + x) * 32 + k] * coeff[best * 32 + k]
                     return sum > 0
                 }
                 val area = (top until bottom).sumOf { y -> (left until right).count { x -> inside(x, y) } }
-                val valid = blank < .2f && scores[best] >= .9f && area in 7300..8300 &&
-                    inside(70, 55) && !inside(130, 5) && (1..79).none { scores[it * 19248 + best] > scores[best] }
-                return "$profile valid=$valid score=${scores[best]} area=$area blank=$blank ms=$times"
+                val person = blank < .2f && (1..79).none { scores[it * anchors + best] > scores[best] }
+                // The computer compares a candidate's score and area with its own run of the same model.
+                val valid = person && (size != null || scores[best] >= .9f && area in 7300..8300 &&
+                    inside(70, 55) && !inside(130, 5))
+                return "$profile input=${width}x$height valid=$valid score=${scores[best]} area=$area blank=$blank ms=$times"
             }
         } finally {
             gpu?.close()

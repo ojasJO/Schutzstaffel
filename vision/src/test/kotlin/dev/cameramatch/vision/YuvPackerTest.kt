@@ -27,6 +27,18 @@ class YuvPackerTest {
     }
 
     @Test
+    fun wideInputKeepsItsRowStride() {
+        val lookup = YolactDecoder.quantizedLookup(1f, -128)
+        val gray = YuvPacker.Plane(ByteBuffer.wrap(ByteArray(1) { 128.toByte() }), 1, 1)
+        val y = YuvPacker.Plane(ByteBuffer.wrap(byteArrayOf(16, 235.toByte())), 2, 1)
+        val output = ByteBuffer.allocate(4 * 2 * 3)
+        val identity = PixelTransform(1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+        YuvPacker(4, lookup, 2).pack(CameraCrop(0, 0, 2, 1), identity, y, gray, gray, output, useNative = false)
+        val expected = intArrayOf(0, 255, 114, 114, 114, 114, 114, 114)
+        assertArrayEquals(expected.flatMap { value -> List(3) { lookup[value] } }.toByteArray(), output.array())
+    }
+
+    @Test
     fun nativeAndKotlinMatchAcrossLayoutsWhenHostLibraryIsAvailable() {
         Assume.assumeTrue("Host JNI library unavailable", NativeYuv.available)
         val result = YuvPackingBenchmark.run()

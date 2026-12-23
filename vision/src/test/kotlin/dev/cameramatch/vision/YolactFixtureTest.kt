@@ -91,6 +91,49 @@ class YolactFixtureTest {
     }
 
     @Test
+    fun geometryMatchesPinnedAndDerivedTensorContracts() {
+        val pinned = YolactDecoder.PinnedGeometry
+        assertEquals(YolactDecoder.Anchors, pinned.anchors)
+        assertEquals(YolactDecoder.MaskSide, pinned.maskWidth)
+        assertEquals(YolactDecoder.MaskSide, pinned.maskHeight)
+        assertEquals(1f, pinned.boxScaleX, 0f)
+        assertEquals(1f, pinned.boxScaleY, 0f)
+
+        // Shapes reported by LiteRT for the models that tools/resize_yolact.py writes.
+        fun shapes(width: Int, height: Int) = YolactGeometry(width, height).run { listOf(anchors, maskWidth, maskHeight) }
+        assertEquals(listOf(3882, 90, 42), shapes(358, 166))
+        assertEquals(listOf(5430, 106, 50), shapes(422, 198))
+        assertEquals(listOf(7206, 122, 58), shapes(486, 230))
+    }
+
+    @Test
+    fun wideModelScalesBoxesAndMaskRowsIndependently() {
+        val wide = YolactGeometry(358, 166)
+        fun floats(count: Int) = FloatBuffer.allocate(count)
+        val boxes = floats(wide.anchors * 4)
+        val scores = floats(YolactDecoder.Classes * wide.anchors)
+        val prototypes = floats(wide.maskWidth * wide.maskHeight * YolactDecoder.Coefficients)
+        val coefficients = floats(wide.anchors * YolactDecoder.Coefficients)
+        val anchor = wide.anchors - 1
+        // The person covers x 50% to 75% and y 25% to 100% of the input, as pixels divided by 550.
+        floatArrayOf(.50f * 358 / 550, .25f * 166 / 550, .75f * 358 / 550, 166f / 550)
+            .forEachIndexed { index, value -> boxes.put(anchor * 4 + index, value) }
+        scores.put(anchor, .9f)
+        coefficients.put(anchor * YolactDecoder.Coefficients, 1f)
+        for (pixel in 0 until wide.maskWidth * wide.maskHeight) prototypes.put(pixel * YolactDecoder.Coefficients, 1f)
+
+        val mask = YolactDecoder.decode(boxes, scores, prototypes, coefficients, wide).masks.single()
+        assertEquals(90, mask.width)
+        assertEquals(42, mask.height)
+        assertTrue(mask.contains(45, 11) && mask.contains(66, 41))
+        assertFalse(mask.contains(43, 20) || mask.contains(69, 20) || mask.contains(50, 9))
+
+        // A stronger class at the same anchor must use this model's row stride.
+        scores.put(5 * wide.anchors + anchor, .95f)
+        assertTrue(YolactDecoder.decode(boxes, scores, prototypes, coefficients, wide).masks.isEmpty())
+    }
+
+    @Test
     fun blankFixtureProducesNoPersonCandidates() {
         val tensors = ReferenceTensors()
         for (i in 0 until YolactDecoder.Anchors) {
@@ -258,7 +301,7 @@ class YolactFixtureTest {
         }
 
         fun decode(duelOnly: Boolean = false): DecodedPeople =
-            YolactDecoder.decode(boxes, scores, prototypes, coefficients, duelOnly)
+            YolactDecoder.decode(boxes, scores, prototypes, coefficients, duelOnly = duelOnly)
 
         private fun allocateFloats(count: Int): FloatBuffer =
             ByteBuffer.allocateDirect(count * Float.SIZE_BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer()
