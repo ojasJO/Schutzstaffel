@@ -1,6 +1,10 @@
-# Camera Multiplayer
+# ALT REALITY
 
-Camera Multiplayer is a first-person Android game you play with people in the same room. Everyone holds their phone sideways and sees a live view from the rear camera, with a crosshair, health and ammo indicators, and buttons to fire and reload. You walk to move around and turn your phone to aim.
+Locally Hostile.
+
+Touch grass without going AFK.
+
+ALT REALITY is a first-person Android game you play with people in the same room. Everyone holds their phone sideways and sees a live view from the rear camera, with a crosshair, health and ammo indicators, and buttons to fire and reload. You walk to move around and turn your phone to aim.
 
 ## How a hit works
 

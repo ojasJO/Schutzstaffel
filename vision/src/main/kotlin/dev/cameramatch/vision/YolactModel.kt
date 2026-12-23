@@ -15,9 +15,11 @@ import java.util.Properties
 import kotlin.math.ceil
 import kotlin.math.floor
 
+enum class ObservationMode { DIAGNOSTIC, DUEL, GROUP }
+
 interface FrameObserver : AutoCloseable {
     /** Runs synchronously while the camera frame lease is valid. */
-    fun observe(frame: CameraFrame): LocalObservation?
+    fun observe(frame: CameraFrame, mode: ObservationMode = ObservationMode.DIAGNOSTIC): LocalObservation?
 }
 
 class YolactModel private constructor(
@@ -62,7 +64,7 @@ class YolactModel private constructor(
     }
 
     @Synchronized
-    override fun observe(frame: CameraFrame): LocalObservation? {
+    override fun observe(frame: CameraFrame, mode: ObservationMode): LocalObservation? {
         val startedAt = SystemClock.elapsedRealtimeNanos()
         val preview = frame.preview ?: return null
         val matrix = FloatArray(9)
@@ -84,9 +86,13 @@ class YolactModel private constructor(
         outputs.values.forEach { (it as ByteBuffer).rewind() }
         interpreter.runForMultipleInputsOutputs(arrayOf(input), outputs)
         val inferenceEnd = SystemClock.elapsedRealtimeNanos()
-        val decoded = YolactDecoder.decode(boxValues, scoreValues, prototypeValues, coefficientValues, geometry)
+        val decoded = YolactDecoder.decode(
+            boxValues, scoreValues, prototypeValues, coefficientValues,
+            geometry = geometry,
+            duelOnly = mode == ObservationMode.DUEL,
+        )
         val decodedAt = SystemClock.elapsedRealtimeNanos()
-        val features = decoded.masks.map { mask ->
+        val features = if (mode == ObservationMode.GROUP) decoded.masks.map { mask ->
             torsoFeature(mask) { mx, my ->
                 val ix = ((mx + 0.5) * geometry.width / geometry.maskWidth).toInt()
                 val iy = ((my + 0.5) * geometry.height / geometry.maskHeight).toInt()
@@ -102,7 +108,7 @@ class YolactModel private constructor(
                 val r = (((input.get(offset + 2).toInt() - inputZero) * inputScale)).toInt().coerceIn(0, 255)
                 (r shl 16) or (g shl 8) or b
             }
-        }
+        } else emptyList()
         val sceneTime = if (frame.timestampDomain == CameraTimestampDomain.REALTIME) {
             frame.capturedAtNanos
         } else {

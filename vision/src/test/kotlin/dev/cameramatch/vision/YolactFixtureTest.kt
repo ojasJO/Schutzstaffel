@@ -217,6 +217,18 @@ class YolactFixtureTest {
         tensors.setBox(1, 0.11f, 0.11f, 0.51f, 0.81f)
         tensors.setScore(1, classIndex = 0, value = 0.85f)
         assertEquals(1, tensors.decode().masks.size)
+        assertEquals(1, tensors.decode(duelOnly = true).masks.size)
+
+        tensors.setBox(2, 0.60f, 0.1f, 0.95f, 0.8f)
+        tensors.setScore(2, classIndex = 0, value = 0.75f)
+        val duel = tensors.decode(duelOnly = true)
+        assertTrue(duel.crowded)
+        assertTrue(duel.masks.isEmpty())
+        assertEquals(2, tensors.decode().masks.size)
+        assertEquals(
+            ReticleResult.AMBIGUOUS,
+            assessReticle(observationFor(duel, 10_000_000L, 20_000_000L), Point(40.0, 40.0), 25_000_000L, 1L),
+        )
 
         // Add 8 more distinct non-overlapping people (total 9 > MaximumMasks=8) -> crowded = true, capped at 8.
         for (idx in 2..9) {
@@ -288,7 +300,8 @@ class YolactFixtureTest {
             coefficients.put(anchor * YolactDecoder.Coefficients + channel, value)
         }
 
-        fun decode(): DecodedPeople = YolactDecoder.decode(boxes, scores, prototypes, coefficients)
+        fun decode(duelOnly: Boolean = false): DecodedPeople =
+            YolactDecoder.decode(boxes, scores, prototypes, coefficients, duelOnly = duelOnly)
 
         private fun allocateFloats(count: Int): FloatBuffer =
             ByteBuffer.allocateDirect(count * Float.SIZE_BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer()

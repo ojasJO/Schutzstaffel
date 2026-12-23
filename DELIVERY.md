@@ -4,6 +4,8 @@ Tested code at `bb519fb` on top of `main` at `fda909b`. Use the [two-phone guide
 
 ## Packages
 
+The later OnePlus Nord 3 5G Android 16 run verified the debug APK's inference fixtures and live camera timings. None of the 73 live observations met the 100 ms limit. The two-phone delivery gate remains open. See the [device report](tools/candidate-evaluation.md#oneplus-nord-3-5g-on-android-16).
+
 | Local build output | Use |
 | --- | --- |
 | `app/build/outputs/apk/debug/app-debug.apk` | Install this debug-signed build on both phones. APK signature v2 verified. |

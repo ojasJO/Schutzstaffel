@@ -95,7 +95,7 @@ See [delivery evidence and audit limits](DELIVERY.md) and the [clean CI run](htt
 
 ## Follow-up work without phones
 
-The 100 ms observation gate stays in force. The Galaxy M55 GPU profile improved inference, but none of the 57 timed live frames was fresh enough for play. Use the [candidate notes](tools/candidate-evaluation.md) for the measured baseline.
+The 100 ms observation gate stays in force. All 57 measured Galaxy M55 observations and all 73 OnePlus Nord 3 5G observations missed it. On the OnePlus, median observation age at analysis start was already about 112 ms. Measure capture-to-analysis delay and benchmark accelerated inference end to end. The 320-pixel YOLO26n-seg export is a desktop candidate for further evaluation. See the [candidate notes](tools/candidate-evaluation.md).
 
 1. Keep lobby commands in sequence when the roster changes. Exercise stale Configure and Start requests, cached retries, and the next valid command through the production room protocol. The authority should validate the roster revision inside its single writer.
 2. Keep the camera error and readiness state tied to the active preview generation. When analysis recovers, clear the previous failure only after the new preview produces an observation. Discard queued UI updates from invalidated previews.

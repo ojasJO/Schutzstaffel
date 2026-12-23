@@ -8,7 +8,9 @@ Latest follow-up from `2586900` adds C++ camera preprocessing and a benchmark fo
 
 The Windows host test produced byte-identical Kotlin and C++ tensors across eight rotation and chroma layout cases. Median preprocessing dropped from **8.257 ms to 3.249 ms**, with p95 dropping from **10.334 ms to 4.606 ms** over 50 timed synthetic runs. Android Kotlin compilation, vision unit tests, native Android builds for four ABIs, and debug APK assembly passed. The APK contains all four native libraries. Rebuild the signed release and rerun the release audit after this change.
 
-Install the current debug APK and run `python -B tools/phone_benchmark.py preprocess` for the on-device comparison. Then compare equivalent **Camera Check** runs using the [benchmark guide](tools/yolact-model.md#compare-kotlin-and-c-preprocessing), which reports preprocessing, inference, mask decoding, and frame delivery separately. Phone speed and end-to-end freshness after the C++ change remain unmeasured.
+The OnePlus Nord 3 5G on Android 16 passed all eight YUV parity cases and five inference fixture profiles. C++ reduced median live preprocessing from 3.97 ms to 2.86 ms. Across 73 observations, none met the 100 ms freshness limit. Median age at analysis start was about 112 ms before inference ran. The debug NNAPI profile measured 45 ms median inference on a prepared image. Live NNAPI and sustained performance remain open. See the [OnePlus results](tools/candidate-evaluation.md#oneplus-nord-3-5g-on-android-16).
+
+Duel mode skips appearance extraction and stops mask decoding when it detects multiple people. The desktop probe shortlisted the 320-pixel YOLO26n-seg export for further evaluation. Android lint, 85 Android and JVM unit tests, the dedicated distribution, and the rebuilt release APK audit passed. The connected Gradle task completed without reporting test cases. Phone fixture tests ran through the debug benchmark instrumentation.
 
 The repository moved from a specification to a native Android and JVM implementation checkpoint, stabilized GitHub Actions CI, merged PR #1 (Filament renderer, animated projector, sounds, and local feedback), and completed a swarm pass (`afe4221`..`0785c3d`) covering the duel-only capability gate, serialized authority checks, YOLACT fixture parity tests and candidate evaluation, LAN hotspot reservation cleanup, `RoomHub` hardening, on-device torso feature extraction, and staged group calibration wiring. An independent `agy` review (`0adb5df8`) caught three group-mode blockers and hardening items, all of which were fixed and verified before pushing to `main`. The project is still in development pending physical-device verification. See [the delivery report](DELIVERY.md) for subsequent M7 results.
 
@@ -96,11 +98,11 @@ No database or persistent player records. Preferences use on-device DataStore. [
 - **SDK-free JVM suite, distribution, & isolation**: `Remove-Item Env:ANDROID_HOME,Env:ANDROID_SDK_ROOT -ErrorAction SilentlyContinue; .\gradlew.bat -PserverOnly=true :game-core:test :protocol:test :authority:test :transport:test :simulation:test :dedicated:test :dedicated:installDist :dedicated:dependencies --configuration runtimeClasspath --console=plain` — `BUILD SUCCESSFUL` (and CI run `50455034669`: `jvm` 51s).
 - **Model integrity**: `python tools/import_yolact.py` passed (`yolact-edge.tflite` 8,752,416 B, SHA-256, MIT notices).
 - **Independent review**: `agy` read-only review (`0adb5df8`, medium effort) findings remediated and re-verified.
-- **Physical devices**: No phones were attached during the C++ follow-up. The earlier Galaxy M55 benchmark is recorded in the candidate evaluation.
+- **Physical devices**: Short Camera Check runs on the Galaxy M55 and OnePlus Nord 3 5G are recorded in the candidate evaluation. Two-phone play and sustained profiling remain open.
 
 ## Performance Notes
 
-One eight-player simulated authority run processed 429 requests with p95 latency 1.31 ms, peak eight in flight, and ~1.9 MB used-heap increase. Physical-device frame age after the C++ change, rendering FPS, and thermal metrics remain unmeasured.
+One eight-player simulated authority run processed 429 requests with p95 latency 1.31 ms, peak eight in flight, and ~1.9 MB used-heap increase. Rendering FPS and thermal metrics remain unmeasured.
 
 ## Important Context
 
@@ -117,7 +119,7 @@ Read [PRD.md](PRD.md) and [PLAN.md](PLAN.md) in full before changing behavior. K
 
 ## Suggested Starting Point For Next Agent
 
-Attach two physical Android phones on shared Wi-Fi without internet (or a local hotspot), build and install `app/build/outputs/apk/debug/app-debug.apk` from the delivery commit, and run the M1/M3/M5 physical-device checks in [PLAN.md](PLAN.md) (`./gradlew :app:connectedDebugAndroidTest`, Camera Check alignment/latency, Filament transparency/layer order, and offline duel/rematch).
+Measure capture-to-analysis delay and test an accelerated inference profile in Camera Check. Recheck the 100 ms limit before attempting the offline duel and rematch. Use two physical Android phones for the M1/M3/M5 checks in [PLAN.md](PLAN.md), including Filament layer order and sustained performance.
 
 ### Suggested skills
 

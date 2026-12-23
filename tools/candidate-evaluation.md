@@ -89,3 +89,48 @@ The view differed between runs, so these counts do not compare accuracy. The 486
 About 100 ms passes between capture and the start of analysis, and the fastest frame in an earlier run took 74 ms. That delay alone uses the budget, so no smaller model can meet a 100 ms limit measured from capture to result on this phone. The last column measures something else. With a wide input, almost every moment has a frame captured within 100 ms of it, but the result arrives about a quarter of a second later.
 
 Decoding read the mask values one at a time during these runs. It now copies whole rows. The unit tests pass, but the change has not been timed on a phone.
+
+## OnePlus Nord 3 5G on Android 16
+
+The CPH2491 (MT6983) ran the bundled YOLACT model through the same pinned portrait fixture and blank control. The debug instrumentation passed all five inference profiles. Each p95 is the highest of ten measured calls using nearest-rank percentiles.
+
+| Requested profile | Inference p50/p95 (ms) | Person score | Mask cells |
+| --- | ---: | ---: | ---: |
+| XNNPACK, 2 threads (production) | 287.5 / 323 | 0.9883 | 7830 |
+| XNNPACK, 4 threads | 289 / 315 | 0.9883 | 7830 |
+| CPU without XNNPACK, 4 threads | 866.5 / 922 | 0.9844 | 7862 |
+| NNAPI | 45 / 56 | 0.9883 | 7859 |
+| GPU | 66.5 / 83 | 0.9883 | 7846 |
+
+The NNAPI and GPU rows measure the debug inference profiles on a preprocessed image. Camera capture and delivery add time, so hardware qualification requires end-to-end observation age. The standalone YUV benchmark passed all eight byte-parity cases and measured Kotlin at 4.883/4.980 ms p50/p95 and C++ at 2.547/2.611 ms over 50 samples.
+
+Two short Camera Check runs used the production CPU model and capture timestamps. The second launch passed `--ez benchmark_kotlin_yuv true`. Timing came from the app process's `CameraTiming` logs and was summarized with `python -B tools/phone_benchmark.py --timing-log <file>`.
+
+| Preprocessing path | Preprocess p50/p95 (ms) | Inference p50/p95 (ms) | Delivered age p50/p95 (ms) | Within 100 ms |
+| --- | ---: | ---: | ---: | ---: |
+| C++ | 2.860 / 8.641 | 372.168 / 579.291 | 498.993 / 694.118 | 0 / 36 |
+| Kotlin | 3.966 / 8.777 | 376.036 / 405.888 | 496.606 / 558.815 | 0 / 37 |
+
+Median age at analysis start was already about 112 ms in both runs. These short samples leave sustained performance and accelerated live inference open.
+
+## Desktop comparison of YOLO26n-seg exports
+
+Tested on a Windows Intel Core i7-13620H with two inference threads, three warm-up runs, and twenty measured runs per case. The probe uses a blank image, the pinned NASA portrait, and a side-by-side copy with one portrait flipped. It includes input packing, model execution, and mask reconstruction. Resize and letterbox are prepared before the timed loop. The runtime differs across models and the host was also running a Gradle build, so these numbers are a shortlist for further testing.
+
+| Profile | Blank p50/p95 | One person p50/p95 | Two people p50/p95 |
+| --- | ---: | ---: | ---: |
+| YOLO26n-seg 320 FP32 ONNX | 35.04 / 50.21 ms | 36.07 / 45.02 ms | 39.76 / 68.20 ms |
+| YOLO26n-seg 416 FP32 ONNX | 54.78 / 69.62 ms | 75.62 / 101.75 ms | 61.66 / 88.23 ms |
+| Bundled YOLACT-Edge INT8 LiteRT | 477.72 / 588.69 ms | 160.71 / 195.24 ms | 138.44 / 149.29 ms |
+
+All profiles returned zero, one, and two masks respectively. These three images verify basic output handling. They do not establish mask accuracy, overlapping-player separation, or phone freshness. Shortlist 320 first for further testing. Leave the production model unchanged until device results and the model's distribution terms are verified. [Ultralytics export and license notes](https://docs.ultralytics.com/integrations/litert)
+
+The local ONNX exports used Ultralytics `8.4.254`, PyTorch `2.9.1+cpu`, opset 17, and `simplify=False end2end=False`. Weights came from the [Ultralytics v8.4.0 asset](https://github.com/ultralytics/assets/releases/tag/v8.4.0) and hashed to `361fbfab ab285c32 37700b6b b91d7ecf a602cd94 5fffda8d be124282 9b71e73f` (SHA-256, spaces for readability). Exports and weights stay outside the repo. The desktop comparison ran with ONNX Runtime 1.32.0, LiteRT 2.5.0 and NumPy 2.5.5.
+
+~~~sh
+# Export to separate local paths, using imgsz=320 and imgsz=416 in two invocations.
+yolo export model=yolo26n-seg.pt format=onnx imgsz=320 opset=17 simplify=False end2end=False
+
+# From the repo root, with the exact local export paths.
+uv run --no-project --with-requirements tools/yolact-smoke-requirements.txt --with onnxruntime==1.32.0 python -B tools/compare_vision_models.py /path/to/yolo26n-seg-320.onnx /path/to/yolo26n-seg-416.onnx --threads 2 --runs 20
+~~~

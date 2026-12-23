@@ -27,6 +27,18 @@ A duel on the Android 16 emulator against a scripted opponent on a real TLS room
 
 The frames logged just before the first shot were 108 to 150 ms old, so the 100 ms rule would have rejected them. Delayed hits have not been played on a phone, and the 80 ms preview delay is an estimate.
 
+## Duel mask decoding and desktop model comparison
+
+Duel observations skip torso appearance features and stop before mask reconstruction when non-maximum suppression retains two distinct people. The reticle still reports ambiguity. Camera Check keeps full masks for diagnostics, and group mode keeps full masks and local appearance features. The Android compile and vision tests cover the single-person, duplicate, and ambiguous-scene behavior.
+
+The [desktop comparison](tools/candidate-evaluation.md#desktop-comparison-of-yolo26n-seg-exports) put the 320-pixel YOLO26n-seg ONNX export at 36.07 ms median for the one-person fixture through mask decoding. The current YOLACT model also passed its standalone reference and remains bundled.
+
+The Android 16 OnePlus Nord 3 5G passed the bundled model's five on-device fixture profiles and all eight YUV byte-parity cases. C++ reduced median tensor packing from 4.883 ms to 2.547 ms. Production CPU inference took 287.5 ms median on the fixture. The debug NNAPI profile took 45 ms median and the GPU profile took 66.5 ms. See the [OnePlus results](tools/candidate-evaluation.md#oneplus-nord-3-5g-on-android-16) for p95 and mask checks.
+
+`.\gradlew.bat -PserverOnly=true test :dedicated:installDist` and `.\gradlew.bat :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :camera:testDebugUnitTest :vision:testDebugUnitTest :presentation:testDebugUnitTest :lan:testDebugUnitTest` passed. The release APK built with `:app:assembleRelease` and passed `python -B tools/audit_release.py app/build/outputs/apk/release/app-release-unsigned.apk`.
+
+`.\gradlew.bat :app:connectedDebugAndroidTest` completed on an online retry after downloading the Android test platform dependency. The Gradle task produced no test case reports. The phone profiles ran through the debug APK's `VisionBenchmark` instrumentation. After camera permission was granted, [live Camera Check](tools/candidate-evaluation.md#oneplus-nord-3-5g-on-android-16) measured zero observations within 100 ms across both preprocessing paths. Sustained performance and the two-phone LAN flow remain open.
+
 ## Native YUV preprocessing benchmark
 
 The Android camera analyzer can pack the cropped, rotated YUV frame into the existing model tensor in one JNI call. It reads the camera planes within the frame lease and writes directly to the interpreter's input buffer. The Kotlin implementation uses the same sampling map and remains available as a fallback and debug comparison. See [benchmark commands](tools/yolact-model.md#compare-kotlin-and-c-preprocessing).
