@@ -1,5 +1,8 @@
 package dev.cameramatch.app
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.RectangleShape
+
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -134,8 +137,10 @@ internal fun MatchScreen(
         return
     }
 
-    Surface(Modifier.fillMaxSize()) {
+    val connectingMenu = client.welcome == null && !round && !showCamera
+    RoomSurface(connectingMenu) {
         Box(Modifier.fillMaxSize()) {
+            if (connectingMenu) AltRealityArtwork()
             if (showCamera) {
                 MatchCamera(activity, frames, groupMode, onSession = { cameraSession = it }, onStatus = { failure ->
                     modelFailure = failure
@@ -232,7 +237,9 @@ internal fun MatchScreen(
                 Column(
                     Modifier.align(if (calibrating) Alignment.CenterEnd else Alignment.Center)
                         .safeDrawingPadding().widthIn(max = if (calibrating) 235.dp else 620.dp).fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
+                        .then(if (connectingMenu) Modifier.padding(horizontal = 16.dp) else Modifier)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                            if (connectingMenu) RoundedCornerShape(12.dp) else RectangleShape)
                         .verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -402,6 +409,14 @@ internal fun MatchScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RoomSurface(connectingMenu: Boolean, content: @Composable () -> Unit) {
+    val colors = if (connectingMenu) AltRealityColors else MaterialTheme.colorScheme
+    MaterialTheme(colorScheme = colors) {
+        Surface(Modifier.fillMaxSize(), content = content)
     }
 }
 

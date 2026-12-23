@@ -14,6 +14,7 @@
 *.keystore
 /.work/
 /dist/
+/ss/
 /plan.txt
 *.p12
 /hs_err_pid*.log
