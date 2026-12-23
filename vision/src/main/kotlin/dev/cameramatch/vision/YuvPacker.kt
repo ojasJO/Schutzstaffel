@@ -6,11 +6,11 @@ import java.nio.ByteOrder
 import kotlin.math.floor
 
 /** Reuses the sampling map across frames with the same crop, transform and plane strides. */
-internal class YuvPacker(private val side: Int, private val lookup: ByteArray) {
-    private val indexes = IntArray(side * side * 4)
+internal class YuvPacker(private val width: Int, private val lookup: ByteArray, private val height: Int = width) {
+    private val indexes = IntArray(width * height * 4)
     private var nativeIndexes: ByteBuffer? = null
     private val nativeLookup = ByteBuffer.allocateDirect(256).apply { put(lookup); rewind() }
-    private val packed = ByteArray(side * side * 3)
+    private val packed = ByteArray(width * height * 3)
     private val planeBytes = Array(3) { ByteArray(0) }
     private var lastLayout: Layout? = null
     private var count = 0
@@ -75,10 +75,10 @@ internal class YuvPacker(private val side: Int, private val lookup: ByteArray) {
         maximum.fill(-1)
         packed.fill(lookup[114])
         count = 0
-        for (y in 0 until side) {
+        for (y in 0 until height) {
             var sourceX = transform.xx * 0.5 + transform.xy * (y + 0.5) + transform.offsetX
             var sourceY = transform.yx * 0.5 + transform.yy * (y + 0.5) + transform.offsetY
-            for (x in 0 until side) {
+            for (x in 0 until width) {
                 val sx = floor(sourceX).toInt()
                 val sy = floor(sourceY).toInt()
                 if (sx in crop.left until crop.right && sy in crop.top until crop.bottom) {
@@ -88,7 +88,7 @@ internal class YuvPacker(private val side: Int, private val lookup: ByteArray) {
                     maximum[0] = maxOf(maximum[0], yi)
                     maximum[1] = maxOf(maximum[1], ui)
                     maximum[2] = maxOf(maximum[2], vi)
-                    indexes[count++] = (y * side + x) * 3
+                    indexes[count++] = (y * width + x) * 3
                     indexes[count++] = yi
                     indexes[count++] = ui
                     indexes[count++] = vi

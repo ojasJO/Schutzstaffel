@@ -1,5 +1,6 @@
 package dev.cameramatch.vision
 
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -104,6 +105,17 @@ class LocalObservation(
 
 enum class ReticleResult { VISIBLE_PERSON, NO_TARGET, AMBIGUOUS, STALE }
 
+/** The camera frame that decides a fired round. */
+sealed interface ShotMatch {
+    /** The deciding frame may still be in the model. */
+    data object Waiting : ShotMatch
+
+    /** No frame shows the scene the player saw, so the round has no target. */
+    data object Missed : ShotMatch
+
+    class Found(val observation: LocalObservation) : ShotMatch
+}
+
 /** A bounded, scene-time ordered history shared by the frame worker and shot input. */
 class ObservationRing(private val capacity: Int = 4) {
     init { require(capacity in 1..32) }
@@ -159,6 +171,34 @@ class ObservationRing(private val capacity: Int = 4) {
         }
     }
 
+    /**
+     * Finds the frame closest to the scene on screen when a round was fired, for phones whose model finishes later.
+     *
+     * The preview trails the real scene by about [displayDelayNanos]. The frame must lie within [toleranceNanos] of
+     * that displayed scene and can never be newer than the round. The wait ends at [deadlineNanos] after firing.
+     * A rapid pan, pause or preview change before the decision cancels the target.
+     */
+    @Synchronized
+    fun match(
+        firedAtNanos: Long,
+        firedGeneration: Long,
+        nowNanos: Long,
+        displayDelayNanos: Long = 80_000_000L,
+        toleranceNanos: Long = 100_000_000L,
+        deadlineNanos: Long = 500_000_000L,
+    ): ShotMatch {
+        if (firedAtNanos <= invalidatedThroughNanos || firedAtNanos < settledAtNanos) return ShotMatch.Missed
+        if (generation?.let { it != firedGeneration } == true) return ShotMatch.Missed
+        val displayed = firedAtNanos - displayDelayNanos
+        // Frames finish in capture order, so nothing closer can follow the first one at or after the displayed scene.
+        val decided = observations.any { it.sceneTimeNanos >= displayed && it.completedAtNanos <= nowNanos }
+        if (!decided && nowNanos - firedAtNanos < deadlineNanos) return ShotMatch.Waiting
+        return observations.filter {
+            it.completedAtNanos <= nowNanos && it.sceneTimeNanos in settledAtNanos..firedAtNanos &&
+                abs(it.sceneTimeNanos - displayed) <= toleranceNanos
+        }.minByOrNull { abs(it.sceneTimeNanos - displayed) }?.let(ShotMatch::Found) ?: ShotMatch.Missed
+    }
+
     /** Also excludes in-flight observations captured before disposal or pause. */
     @Synchronized
     fun invalidate(atNanos: Long) {
@@ -196,6 +236,13 @@ fun assessReticle(
     } else {
         ReticleResult.NO_TARGET
     }
+}
+
+/** Judges a round on its matched frame. [ObservationRing.match] has already checked the frame's age. */
+fun assessShot(match: ShotMatch, firedGeneration: Long): ReticleResult {
+    val frame = (match as? ShotMatch.Found)?.observation ?: return ReticleResult.STALE
+    val center = Point(frame.previewWidth / 2.0, frame.previewHeight / 2.0)
+    return assessReticle(frame, center, frame.completedAtNanos, firedGeneration, maxAgeNanos = Long.MAX_VALUE)
 }
 
 data class GroupReticleAssessment(val result: ReticleResult, val maskIndex: Int? = null)

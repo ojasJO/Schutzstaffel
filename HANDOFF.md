@@ -2,6 +2,8 @@
 
 ## Session Summary
 
+The newest follow-up from `8787da7` prepares smaller camera model inputs. `tools/resize_yolact.py` derives them from the pinned weights, and debug builds can load one for measurement. Gameplay still uses the pinned 550x550 model and the 100 ms freshness cutoff. On the M55, 486x230 cut median frame age from 417 to 237 ms, but no frame met 100 ms. About 100 ms passes before analysis starts, so a smaller model cannot meet the limit alone. See the [phone results](tools/candidate-evaluation.md#wide-inputs-on-the-sm-m556b).
+
 Latest follow-up from `2586900` adds C++ camera preprocessing and a benchmark for Kotlin and C++ on the same input. Gameplay still uses the pinned YOLACT-Edge model and the 100 ms freshness cutoff. The same follow-up fixes stale lobby command sequencing and checks the active camera preview generation at shot and calibration input.
 
 The Windows host test produced byte-identical Kotlin and C++ tensors across eight rotation and chroma layout cases. Median preprocessing dropped from **8.257 ms to 3.249 ms**, with p95 dropping from **10.334 ms to 4.606 ms** over 50 timed synthetic runs. Android Kotlin compilation, vision unit tests, native Android builds for four ABIs, and debug APK assembly passed. The APK contains all four native libraries. Rebuild the signed release and rerun the release audit after this change.
@@ -70,6 +72,7 @@ No database or persistent player records. Preferences use on-device DataStore. [
   - Excluded letterbox gray (`114`) padding pixels from `YolactModel.torsoFeature`.
   - Guarded `RoomHub.approve()` against already-closed peers and removed redundant `snapshot()` emission immediately after `attach()`.
   - Finished `LanHotspot.kt` reservation cleanup (no guessed addresses or wildcard listeners).
+- Lobby and crosshair refresh: `MatchScreen` read the frame history only when other state changed, so **Ready** could stay disabled and the crosshair could freeze during a round. It now follows the 40 ms clock. This affected every build, including release.
 
 ## Known Issues / Blockers
 
@@ -82,7 +85,7 @@ No database or persistent player records. Preferences use on-device DataStore. [
 ## TODO / Next Steps
 
 1. Attach two physical Android phones on offline Wi-Fi (or hotspot), install `app/build/outputs/apk/debug/app-debug.apk`, and run the M1/M3/M5 verification matrix in [PLAN.md](PLAN.md) (`./gradlew :app:connectedDebugAndroidTest`, offline duel/rematch, camera latency benchmark, Filament layer/focus/thermal checks).
-2. Evaluate faster standalone LiteRT person-segmentation candidates on device if YOLACT-Edge exceeds the 100 ms budget on phone hardware.
+2. Try delayed hits on two phones, then decide whether they become a game rule. Debug builds that use a derived input size confirm a duel shot when the frame the player saw finishes, about a quarter of a second later on the M55. Release builds and the pinned model keep the 100 ms rule. See [Delayed hits](tools/yolact-model.md#delayed-hits-in-debug-builds). Check 486x230 masks with real players first, and measure the preview delay, which the code assumes is 80 ms.
 3. Run online dedicated-server play across two separate networks (M4 exit).
 4. Run held-out group attribution trials before enabling any group capability gate (M6 exit).
 5. Re-run the release audit after dependency changes and smoke-test a signed release on phones.

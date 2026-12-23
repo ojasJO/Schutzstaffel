@@ -75,6 +75,8 @@ internal fun MatchScreen(
     var modelFailure by remember { mutableStateOf<String?>(null) }
     var cameraSession by remember { mutableStateOf<CameraSession?>(null) }
     val frames = remember { ObservationRing() }
+    val delayedHits = remember(activity) { visionCandidate(activity) != null }
+    val maxFrameAge = if (delayedHits) DelayedFrameNanos else LiveFrameNanos
     var lastFreshMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     val state = client.snapshot
@@ -110,14 +112,25 @@ internal fun MatchScreen(
         }
     }
 
+    LaunchedEffect(client, client.waitingShots > 0) {
+        while (client.waitingShots > 0) {
+            val at = SystemClock.elapsedRealtimeNanos()
+            client.sendDelayedShots(at) { firedAt, firedGeneration -> frames.match(firedAt, firedGeneration, at) }
+            delay(8)
+        }
+    }
+
     val generation = cameraSession?.previewGeneration
-    val current = frames.select(SystemClock.elapsedRealtimeNanos(), generation)
+    // Compose cannot see new frames in the ring. The 40 ms clock makes Ready and the crosshair follow them.
+    val current = remember(now, generation) {
+        frames.select(SystemClock.elapsedRealtimeNanos(), generation, maxAgeNanos = maxFrameAge)
+    }
     val center = current?.let { Point(it.previewWidth / 2.0, it.previewHeight / 2.0) }
     val groupMode = state != null && state.rules.mode != MatchMode.MATCH_MODE_DUEL
     val evaluated = when {
         center == null || generation == null -> ReticleResult.STALE
         groupMode -> assessGroupReticle(current, center, SystemClock.elapsedRealtimeNanos(), checkNotNull(generation)).result
-        else -> assessReticle(current, center, SystemClock.elapsedRealtimeNanos(), checkNotNull(generation))
+        else -> assessReticle(current, center, SystemClock.elapsedRealtimeNanos(), checkNotNull(generation), maxFrameAge)
     }
 
     if (scanning && permission == CameraPermission.Granted && client.welcome == null) {
@@ -140,7 +153,7 @@ internal fun MatchScreen(
                     modelFailure = failure
                     if (failure != null) lastFreshMs = Long.MIN_VALUE
                 }) { activeGeneration ->
-                    if (frames.select(SystemClock.elapsedRealtimeNanos(), activeGeneration) != null) {
+                    if (frames.select(SystemClock.elapsedRealtimeNanos(), activeGeneration, maxAgeNanos = maxFrameAge) != null) {
                         lastFreshMs = SystemClock.elapsedRealtime()
                     }
                 }
@@ -162,6 +175,10 @@ internal fun MatchScreen(
                 val shoot = fire@{
                     val evalNow = SystemClock.elapsedRealtimeNanos()
                     val gen = cameraSession?.previewGeneration ?: return@fire
+                    if (delayedHits && !groupMode) {
+                        client.shootDelayed(state.playersList.singleOrNull { it.slot != own.slot && !it.departed }, evalNow, gen)
+                        return@fire
+                    }
                     val latest = frames.select(evalNow, gen)
                     val candidate = if (latest != null) {
                         val point = Point(latest.previewWidth / 2.0, latest.previewHeight / 2.0)
@@ -304,9 +321,9 @@ internal fun MatchScreen(
                                             Button(onClick = {
                                                 val gen = cameraSession?.previewGeneration ?: return@Button
                                                 val capturedAt = SystemClock.elapsedRealtimeNanos()
-                                                val frame = frames.select(capturedAt, gen) ?: return@Button
+                                                val frame = frames.select(capturedAt, gen, maxAgeNanos = maxFrameAge) ?: return@Button
                                                 val point = Point(frame.previewWidth / 2.0, frame.previewHeight / 2.0)
-                                                if (assessReticle(frame, point, capturedAt, gen) == ReticleResult.VISIBLE_PERSON) client.calibrate()
+                                                if (assessReticle(frame, point, capturedAt, gen, maxFrameAge) == ReticleResult.VISIBLE_PERSON) client.calibrate()
                                             }, enabled = evaluated == ReticleResult.VISIBLE_PERSON && own?.calibrated != true) {
                                                 Text(if (own?.calibrated == true) "Calibrated" else "Confirm calibration")
                                             }
@@ -360,7 +377,8 @@ internal fun MatchScreen(
                                     } else {
                                         Button(onClick = {
                                             if (own?.ready == true) client.setReady(false)
-                                            else if (frames.select(SystemClock.elapsedRealtimeNanos(), cameraSession?.previewGeneration) != null) {
+                                            else if (frames.select(SystemClock.elapsedRealtimeNanos(), cameraSession?.previewGeneration,
+                                                    maxAgeNanos = maxFrameAge) != null) {
                                                 client.setReady(true)
                                             }
                                         },
@@ -512,7 +530,7 @@ private fun MatchCamera(
         }
         onSession(session)
         worker.execute {
-            val result = runCatching { YolactModel.open(activity.assets) }
+            val result = runCatching { openVisionModel(activity) }
             model.set(result.getOrNull())
             activity.mainExecutor.execute {
                 if (!disposed && result.isFailure) statusCallback("The local camera model couldn't be verified.")

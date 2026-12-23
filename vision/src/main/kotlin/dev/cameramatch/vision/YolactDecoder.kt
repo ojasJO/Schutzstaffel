@@ -5,6 +5,28 @@ import java.nio.FloatBuffer
 import kotlin.math.ceil
 import kotlin.math.floor
 
+/** Tensor sizes of the pinned model, or of an input size derived by tools/resize_yolact.py. */
+internal data class YolactGeometry(val width: Int, val height: Int) {
+    init { require(width in 64..550 && height in 64..550) }
+
+    private val columns = pyramid(width)
+    private val rows = pyramid(height)
+    val maskWidth = 2 * columns.first()
+    val maskHeight = 2 * rows.first()
+    val anchors = 3 * columns.indices.sumOf { columns[it] * rows[it] }
+
+    /** Every model reports boxes as pixels divided by 550, so the pinned model's factors are one. */
+    val boxScaleX = Pinned.toFloat() / width
+    val boxScaleY = Pinned.toFloat() / height
+
+    private companion object {
+        const val Pinned = 550
+
+        /** Lengths at strides 8 to 128. Every stride-2 step rounds up. */
+        fun pyramid(length: Int): List<Int> = generateSequence(length) { (it + 1) / 2 }.drop(3).take(5).toList()
+    }
+}
+
 internal data class DecodedPeople(
     val masks: List<PersonMask>,
     val crowded: Boolean,
@@ -21,6 +43,7 @@ internal object YolactDecoder {
     const val Classes = 80
     const val Coefficients = 32
     const val MaximumMasks = 8
+    val PinnedGeometry = YolactGeometry(InputSide, InputSide)
     const val ScoreThreshold = 0.2f
     const val NmsIouThreshold = 0.5f
 
@@ -64,13 +87,17 @@ internal object YolactDecoder {
         scoreValues: FloatBuffer,
         prototypeValues: FloatBuffer,
         coefficientValues: FloatBuffer,
+        geometry: YolactGeometry = PinnedGeometry,
     ): DecodedPeople {
+        val anchors = geometry.anchors
         val candidates = ArrayList<Detection>()
-        for (i in 0 until Anchors) {
+        for (i in 0 until anchors) {
             val score = scoreValues[i] // COCO class 0 is person.
             if (!score.isFinite() || score < ScoreThreshold) continue
-            if ((1 until Classes).any { scoreValues[it * Anchors + i] > score }) continue
-            val coordinates = (0..3).map { boxValues[i * 4 + it] }
+            if ((1 until Classes).any { scoreValues[it * anchors + i] > score }) continue
+            val coordinates = (0..3).map {
+                boxValues[i * 4 + it] * if (it % 2 == 0) geometry.boxScaleX else geometry.boxScaleY
+            }
             if (coordinates.any { !it.isFinite() }) continue
             val (left, top, right, bottom) = coordinates.map { it.coerceIn(0f, 1f) }
             if (right <= left || bottom <= top) continue
@@ -83,7 +110,9 @@ internal object YolactDecoder {
             if (selected.size > MaximumMasks) break
         }
         val crowded = selected.size > MaximumMasks
-        val masks = selected.take(MaximumMasks).map { decodeMask(it, prototypeValues, coefficientValues) }
+        val masks = selected.take(MaximumMasks).map {
+            decodeMask(it, prototypeValues, coefficientValues, geometry)
+        }
         return DecodedPeople(masks, crowded)
     }
 
@@ -91,21 +120,29 @@ internal object YolactDecoder {
         detection: Detection,
         prototypeValues: FloatBuffer,
         coefficientValues: FloatBuffer,
+        geometry: YolactGeometry,
     ): PersonMask {
-        val mask = BooleanArray(MaskSide * MaskSide)
-        val coefficientOffset = detection.anchor * Coefficients
-        val left = floor(detection.left * MaskSide).toInt()
-        val right = ceil(detection.right * MaskSide).toInt()
-        val top = floor(detection.top * MaskSide).toInt()
-        val bottom = ceil(detection.bottom * MaskSide).toInt()
-        for (y in top until bottom) for (x in left until right) {
-            val pixel = y * MaskSide + x
-            var logit = 0f
-            for (channel in 0 until Coefficients) {
-                logit += prototypeValues[pixel * Coefficients + channel] * coefficientValues[coefficientOffset + channel]
+        val maskWidth = geometry.maskWidth
+        val maskHeight = geometry.maskHeight
+        val mask = BooleanArray(maskWidth * maskHeight)
+        val left = floor(detection.left * maskWidth).toInt()
+        val right = ceil(detection.right * maskWidth).toInt()
+        val top = floor(detection.top * maskHeight).toInt()
+        val bottom = ceil(detection.bottom * maskHeight).toInt()
+        // Copy whole rows because single reads from a direct buffer dominate decoding on a phone.
+        val coefficients = FloatArray(Coefficients) { coefficientValues[detection.anchor * Coefficients + it] }
+        val row = FloatArray((right - left) * Coefficients)
+        val prototypes = prototypeValues.duplicate()
+        for (y in top until bottom) {
+            prototypes.position((y * maskWidth + left) * Coefficients)
+            prototypes.get(row)
+            for (x in left until right) {
+                val offset = (x - left) * Coefficients
+                var logit = 0f
+                for (channel in 0 until Coefficients) logit += row[offset + channel] * coefficients[channel]
+                mask[y * maskWidth + x] = logit > 0f
             }
-            mask[pixel] = logit > 0f
         }
-        return PersonMask(MaskSide, MaskSide, mask, detection.score)
+        return PersonMask(maskWidth, maskHeight, mask, detection.score)
     }
 }

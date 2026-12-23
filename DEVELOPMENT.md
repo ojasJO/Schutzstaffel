@@ -1,5 +1,32 @@
 # Development log
 
+## Smaller camera model inputs
+
+`tools/resize_yolact.py` derives wide inputs such as 486x230 from the pinned weights. The rebuilt 550x550 model gives outputs identical to the pinned file. The decoder, packer and mask transform now take their sizes from `YolactGeometry`, with the pinned 550x550 size as the default. Debug builds can load a derived size for Camera Check and duels. Release builds always load the pinned asset, and the release audit rejects the debug flag.
+
+On an Android 16 x86_64 emulator, the 486x230 model matched its desktop run exactly (score 0.9180, 1363 mask cells). Median inference with two CPU threads was 106 ms, against 282 ms for the pinned model. In Camera Check, median frame age was 117 ms over 162 frames, against 299 ms over 61 frames. Zero frames met 100 ms in either run, and the virtual camera showed no person. These emulator timings do not predict phone speed.
+
+On the Galaxy M55, 486x230 cut median GPU inference from 163 to 87 ms and median live frame age from 417 to 237 ms. Zero frames met 100 ms at any size, because about 100 ms passes before analysis starts. Mask decoding took 50 to 92 ms with a person in view, so the decoder now copies prototype rows in bulk. That change has not been timed on a phone. See the [size comparison](tools/candidate-evaluation.md#smaller-inputs-from-the-same-weights) and [phone commands](tools/yolact-model.md#derive-and-measure-a-smaller-input).
+
+The Android debug and release builds, lint, unit tests, server test suite and release audit passed. These local Android builds used NDK 28.2.13676358 because the pinned NDK 30.0.16248370 was not installed.
+
+## Delayed hits for slow phones
+
+Debug builds that use a derived input size now judge a duel shot on the frame the player saw, once that frame finishes. The [model notes](tools/yolact-model.md#delayed-hits-in-debug-builds) describe the rule. Release builds are unchanged.
+
+Replaying the frame times recorded on the Galaxy M55 through this rule gave a usable frame for 97% of shots at 486x230, with a median confirmation 223 ms after the shot. The pinned 550x550 model reached 52%. Under the 100 ms rule, no recorded frame was usable at any size.
+
+A duel on the Android 16 emulator against a scripted opponent on a real TLS room gave these results:
+
+| Check | Result |
+|---|---|
+| One shot at a picture of a person | Hit, 182 ms after firing |
+| One shot at an empty wall | Miss, one round used |
+| Shot followed at once by a reload | Shot counted, then the reload ran |
+| Fire held for 3 seconds | 15 of 15 rounds accepted in order |
+
+The frames logged just before the first shot were 108 to 150 ms old, so the 100 ms rule would have rejected them. Delayed hits have not been played on a phone, and the 80 ms preview delay is an estimate.
+
 ## Native YUV preprocessing benchmark
 
 The Android camera analyzer can pack the cropped, rotated YUV frame into the existing model tensor in one JNI call. It reads the camera planes within the frame lease and writes directly to the interpreter's input buffer. The Kotlin implementation uses the same sampling map and remains available as a fallback and debug comparison. See [benchmark commands](tools/yolact-model.md#compare-kotlin-and-c-preprocessing).

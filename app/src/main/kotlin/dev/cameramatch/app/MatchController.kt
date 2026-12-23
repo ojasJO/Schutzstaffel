@@ -23,7 +23,10 @@ import dev.cameramatch.vision.EnrollmentSample
 import dev.cameramatch.vision.GroupCalibration
 import dev.cameramatch.vision.LocalObservation
 import dev.cameramatch.vision.Point
+import dev.cameramatch.vision.ReticleResult
+import dev.cameramatch.vision.ShotMatch
 import dev.cameramatch.vision.TorsoView
+import dev.cameramatch.vision.assessShot
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -51,6 +54,8 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     private var acknowledged: Map<Long, Long> = emptyMap()
     private var resetSequenceOnSnapshot = false
     private val groupGallery = GroupSessionBridge()
+    private val delayedShots = DelayedShots<Shot>()
+    private var reloadAfterShots = false
 
     var welcome: Welcome? by mutableStateOf(null)
         private set
@@ -72,6 +77,9 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         private set
     var attemptedShot by mutableStateOf(0L)
         private set
+    /** Rounds already fired on this phone that still wait for their camera frame. */
+    var waitingShots by mutableStateOf(0)
+        private set
     var damageEvent: Damage? by mutableStateOf(null)
         private set
     var hitEventId by mutableStateOf(0L)
@@ -83,7 +91,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
 
     val player: PlayerState? get() = snapshot?.playersList?.firstOrNull { it.slot == welcome?.slot }
     val qualifiedGroups: List<GroupCapability> get() = welcome?.qualifiedGroupsList.orEmpty()
-    val displayAmmo: Int get() = ((player?.ammo ?: 0) - pending.size).coerceAtLeast(0)
+    val displayAmmo: Int get() = ((player?.ammo ?: 0) - pending.size - waitingShots).coerceAtLeast(0)
     val connected: Boolean get() = link != null && !disconnected && active
 
     private class Embedded(
@@ -233,6 +241,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
                 resetSequenceOnSnapshot = true
                 groupGallery.clear()
                 groupCalibration = null
+                dropDelayedShots()
                 welcome = message.welcome
                 disconnected = false
                 connecting = false
@@ -262,6 +271,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
                     nextSequence = fresh.lastProcessedSequence
                     pending = emptyMap()
                     acknowledged = emptyMap()
+                    dropDelayedShots()
                     if (previous?.matchId != fresh.matchId) {
                         endReport = null
                         aborted = null
@@ -397,7 +407,8 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     fun shoot(target: PlayerState?) {
         val own = player ?: return
         val state = snapshot ?: return
-        if (!canFire(state, own)) return
+        val sentRecently = pending.values.maxOrNull()?.let { SystemClock.elapsedRealtime() - it < 190 } == true
+        if (sentRecently || !canFire(state, own)) return
         val seq = ++nextSequence
         val shot = Shot.newBuilder().setMatchId(state.matchId).setSequence(seq).setShooterLifeId(own.lifeId)
             .setLocalShotTimeMs(SystemClock.elapsedRealtime())
@@ -408,7 +419,55 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         }
     }
 
+    /** Fires now and lets [sendDelayedShots] decide the hit. The target's current life is fixed at this moment. */
+    fun shootDelayed(target: PlayerState?, firedAtNanos: Long, generation: Long) {
+        val own = player ?: return
+        val state = snapshot ?: return
+        if (reloadAfterShots || !canFire(state, own)) return
+        val shot = Shot.newBuilder().setMatchId(state.matchId).setShooterLifeId(own.lifeId)
+            .setLocalShotTimeMs(firedAtNanos / 1_000_000)
+        if (target != null) shot.setTargetSlot(target.slot).setTargetLifeId(target.lifeId)
+        if (!delayedShots.fire(shot.build(), firedAtNanos, generation)) return
+        waitingShots = delayedShots.size
+        attemptedShot++
+    }
+
+    fun sendDelayedShots(nowNanos: Long, match: (firedAtNanos: Long, generation: Long) -> ShotMatch) {
+        val judged = delayedShots.next(nowNanos, match) ?: return
+        waitingShots = delayedShots.size
+        val state = snapshot
+        val own = player
+        // A round from an earlier match or life has nothing left to decide.
+        if (state != null && own != null && connected && judged.shot.matchId == state.matchId &&
+            judged.shot.shooterLifeId == own.lifeId
+        ) {
+            val seq = ++nextSequence
+            val shot = judged.shot.toBuilder().setSequence(seq)
+            if (assessShot(judged.frame, judged.generation) != ReticleResult.VISIBLE_PERSON) {
+                shot.clearTargetSlot().clearTargetLifeId()
+            }
+            if (link?.send(envelope().setShot(shot).build()) == true) {
+                pending = pending + (seq to SystemClock.elapsedRealtime())
+            }
+        }
+        if (waitingShots == 0 && reloadAfterShots) {
+            reloadAfterShots = false
+            reload()
+        }
+    }
+
+    private fun dropDelayedShots() {
+        delayedShots.clear()
+        waitingShots = 0
+        reloadAfterShots = false
+    }
+
     fun reload() {
+        if (waitingShots > 0) {
+            // The authority refuses rounds that arrive during a reload.
+            reloadAfterShots = true
+            return
+        }
         val own = player ?: return
         val state = snapshot ?: return
         if (connected && state.phase == RoomPhase.ROOM_PHASE_ACTIVE && own.health > 0) {
@@ -427,8 +486,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
 
     private fun canFire(state: Snapshot, own: PlayerState) = connected &&
         state.phase == RoomPhase.ROOM_PHASE_ACTIVE && !state.hasPausedAtMs() && own.health > 0 &&
-        displayAmmo > 0 && (!own.hasReloadUntilMs() || own.reloadUntilMs <= authorityTime()) &&
-        (pending.values.maxOrNull()?.let { SystemClock.elapsedRealtime() - it >= 190 } ?: true)
+        displayAmmo > 0 && (!own.hasReloadUntilMs() || own.reloadUntilMs <= authorityTime())
 
     fun heartbeat() {
         val now = SystemClock.elapsedRealtime()

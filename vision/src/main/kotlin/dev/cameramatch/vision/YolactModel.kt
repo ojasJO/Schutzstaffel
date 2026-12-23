@@ -24,13 +24,15 @@ class YolactModel private constructor(
     private val interpreter: Interpreter,
     private val gpu: GpuDelegate?,
     private val allowNativePacking: Boolean,
+    private val geometry: YolactGeometry,
 ) : FrameObserver {
     val backend = if (gpu == null) "CPU" else "GPU"
-    private val input = allocate(InputSide * InputSide * 3)
-    private val boxes = allocate(Anchors * 4 * Float.SIZE_BYTES)
-    private val scores = allocate(Classes * Anchors * Float.SIZE_BYTES)
-    private val prototypes = allocate(MaskSide * MaskSide * Coefficients * Float.SIZE_BYTES)
-    private val coefficients = allocate(Anchors * Coefficients * Float.SIZE_BYTES)
+    val inputSize = "${geometry.width}x${geometry.height}"
+    private val input = allocate(geometry.width * geometry.height * 3)
+    private val boxes = allocate(geometry.anchors * 4 * Float.SIZE_BYTES)
+    private val scores = allocate(Classes * geometry.anchors * Float.SIZE_BYTES)
+    private val prototypes = allocate(geometry.maskWidth * geometry.maskHeight * Coefficients * Float.SIZE_BYTES)
+    private val coefficients = allocate(geometry.anchors * Coefficients * Float.SIZE_BYTES)
     private val boxValues = boxes.asFloatBuffer()
     private val scoreValues = scores.asFloatBuffer()
     private val prototypeValues = prototypes.asFloatBuffer()
@@ -39,17 +41,17 @@ class YolactModel private constructor(
     private val inputScale = interpreter.getInputTensor(0).quantizationParams().scale
     private val inputZero = interpreter.getInputTensor(0).quantizationParams().zeroPoint
     private val quantized = YolactDecoder.quantizedLookup(inputScale, inputZero)
-    private val packer = YuvPacker(InputSide, quantized)
+    private val packer = YuvPacker(geometry.width, quantized, geometry.height)
     private var usedNativePacking = false
 
     init {
         require(interpreter.inputTensorCount == 1 && interpreter.outputTensorCount == 4)
-        requireTensor(0, DataType.INT8, intArrayOf(1, InputSide, InputSide, 3), input = true)
+        requireTensor(0, DataType.INT8, intArrayOf(1, geometry.height, geometry.width, 3), input = true)
         require(inputScale.isFinite() && inputScale > 0f && inputZero in -128..127)
-        requireTensor(0, DataType.FLOAT32, intArrayOf(1, Anchors, 4))
-        requireTensor(1, DataType.FLOAT32, intArrayOf(1, Classes, Anchors))
-        requireTensor(2, DataType.FLOAT32, intArrayOf(1, MaskSide, MaskSide, Coefficients))
-        requireTensor(3, DataType.FLOAT32, intArrayOf(1, Anchors, Coefficients))
+        requireTensor(0, DataType.FLOAT32, intArrayOf(1, geometry.anchors, 4))
+        requireTensor(1, DataType.FLOAT32, intArrayOf(1, Classes, geometry.anchors))
+        requireTensor(2, DataType.FLOAT32, intArrayOf(1, geometry.maskHeight, geometry.maskWidth, Coefficients))
+        requireTensor(3, DataType.FLOAT32, intArrayOf(1, geometry.anchors, Coefficients))
     }
 
     private fun requireTensor(index: Int, type: DataType, shape: IntArray, input: Boolean = false) {
@@ -72,26 +74,29 @@ class YolactModel private constructor(
         ).inverse() ?: return null
         val modelToAnalysis = prepareInput(frame)
         val analysisToModel = modelToAnalysis.inverse() ?: return null
-        val scale = MaskSide.toDouble() / InputSide
-        val previewToMask = previewToAnalysis.then(analysisToModel)
-            .then(PixelTransform(scale, 0.0, 0.0, 0.0, scale, 0.0))
+        val previewToMask = previewToAnalysis.then(analysisToModel).then(
+            PixelTransform(
+                geometry.maskWidth.toDouble() / geometry.width, 0.0, 0.0,
+                0.0, geometry.maskHeight.toDouble() / geometry.height, 0.0,
+            ),
+        )
         val inferenceStart = SystemClock.elapsedRealtimeNanos()
         outputs.values.forEach { (it as ByteBuffer).rewind() }
         interpreter.runForMultipleInputsOutputs(arrayOf(input), outputs)
         val inferenceEnd = SystemClock.elapsedRealtimeNanos()
-        val decoded = YolactDecoder.decode(boxValues, scoreValues, prototypeValues, coefficientValues)
+        val decoded = YolactDecoder.decode(boxValues, scoreValues, prototypeValues, coefficientValues, geometry)
         val decodedAt = SystemClock.elapsedRealtimeNanos()
         val features = decoded.masks.map { mask ->
             torsoFeature(mask) { mx, my ->
-                val ix = ((mx + 0.5) * InputSide / MaskSide).toInt()
-                val iy = ((my + 0.5) * InputSide / MaskSide).toInt()
-                if (ix !in 0 until InputSide || iy !in 0 until InputSide) return@torsoFeature null
+                val ix = ((mx + 0.5) * geometry.width / geometry.maskWidth).toInt()
+                val iy = ((my + 0.5) * geometry.height / geometry.maskHeight).toInt()
+                if (ix !in 0 until geometry.width || iy !in 0 until geometry.height) return@torsoFeature null
                 val sx = floor(modelToAnalysis.xx * (ix + 0.5) + modelToAnalysis.xy * (iy + 0.5) + modelToAnalysis.offsetX).toInt()
                 val sy = floor(modelToAnalysis.yx * (ix + 0.5) + modelToAnalysis.yy * (iy + 0.5) + modelToAnalysis.offsetY).toInt()
                 if (sx !in frame.crop.left until frame.crop.right || sy !in frame.crop.top until frame.crop.bottom) {
                     return@torsoFeature null
                 }
-                val offset = (iy * InputSide + ix) * 3
+                val offset = (iy * geometry.width + ix) * 3
                 val b = (((input.get(offset).toInt() - inputZero) * inputScale)).toInt().coerceIn(0, 255)
                 val g = (((input.get(offset + 1).toInt() - inputZero) * inputScale)).toInt().coerceIn(0, 255)
                 val r = (((input.get(offset + 2).toInt() - inputZero) * inputScale)).toInt().coerceIn(0, 255)
@@ -121,9 +126,9 @@ class YolactModel private constructor(
         val rotation = frame.rotationDegrees
         val rotatedWidth = if (rotation % 180 == 0) crop.width else crop.height
         val rotatedHeight = if (rotation % 180 == 0) crop.height else crop.width
-        val scale = minOf(InputSide.toDouble() / rotatedWidth, InputSide.toDouble() / rotatedHeight)
-        val padX = (InputSide - rotatedWidth * scale) / 2
-        val padY = (InputSide - rotatedHeight * scale) / 2
+        val scale = minOf(geometry.width.toDouble() / rotatedWidth, geometry.height.toDouble() / rotatedHeight)
+        val padX = (geometry.width - rotatedWidth * scale) / 2
+        val padY = (geometry.height - rotatedHeight * scale) / 2
         val modelToRotated = PixelTransform(1 / scale, 0.0, -padX / scale, 0.0, 1 / scale, -padY / scale)
         val rotatedToAnalysis = when (rotation) {
             0 -> PixelTransform(1.0, 0.0, crop.left.toDouble(), 0.0, 1.0, crop.top.toDouble())
@@ -158,9 +163,6 @@ class YolactModel private constructor(
         private const val ModelPath = "models/yolact-edge.tflite"
         private const val ModelDigest = "da7fa76f1b4a510581b9c7e99217f2fb751dd2c99cc540e2831d63cd02a123e4"
         private const val ModelBytes = 8_752_416
-        private const val InputSide = YolactDecoder.InputSide
-        private const val MaskSide = YolactDecoder.MaskSide
-        private const val Anchors = YolactDecoder.Anchors
         private const val Classes = YolactDecoder.Classes
         private const val Coefficients = YolactDecoder.Coefficients
 
@@ -176,27 +178,40 @@ class YolactModel private constructor(
             require(bytes.size == ModelBytes)
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             require(digest == ModelDigest) { "Camera model checksum mismatch" }
+            return load(bytes, YolactDecoder.PinnedGeometry, allowNativePacking)
+        }
+
+        /** Opens an input size that is still being measured. Callers must restrict this to debug builds. */
+        fun openCandidate(bytes: ByteArray, width: Int, height: Int, allowNativePacking: Boolean = true): YolactModel =
+            load(bytes, YolactGeometry(width, height), allowNativePacking)
+
+        private fun load(bytes: ByteArray, geometry: YolactGeometry, allowNativePacking: Boolean): YolactModel {
             val model = allocate(bytes.size).apply { put(bytes); rewind() }
             // Only opt in the device profile measured against the desktop reference.
             if (Build.MODEL == "SM-M556B" && Build.VERSION.SDK_INT == 36) {
                 try {
-                    return warm(model, GpuDelegate(), allowNativePacking)
+                    return warm(model, GpuDelegate(), allowNativePacking, geometry)
                 } catch (_: RuntimeException) {
                     model.rewind()
                 } catch (_: LinkageError) {
                     model.rewind()
                 }
             }
-            return warm(model, null, allowNativePacking)
+            return warm(model, null, allowNativePacking, geometry)
         }
 
-        private fun warm(model: ByteBuffer, gpu: GpuDelegate?, allowNativePacking: Boolean): YolactModel {
+        private fun warm(
+            model: ByteBuffer,
+            gpu: GpuDelegate?,
+            allowNativePacking: Boolean,
+            geometry: YolactGeometry,
+        ): YolactModel {
             var runtime: Interpreter? = null
             try {
                 val options = Interpreter.Options().setNumThreads(if (gpu == null) 2 else 4).setUseXNNPACK(true)
                 if (gpu != null) options.addDelegate(gpu)
                 runtime = Interpreter(model, options)
-                return YolactModel(runtime, gpu, allowNativePacking).apply {
+                return YolactModel(runtime, gpu, allowNativePacking, geometry).apply {
                     repeat(input.capacity()) { input.put(quantized[114]) }
                     input.rewind()
                     interpreter.runForMultipleInputsOutputs(arrayOf(input), outputs)
