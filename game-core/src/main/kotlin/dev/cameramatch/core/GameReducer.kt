@@ -298,7 +298,6 @@ object GameReducer {
             update(player.copy(connected = true, reservedUntil = null))
             if (state.ownerSlot == null) setOwner(slot, now)
             thawIfReady(now)
-            if (state.phase == Phase.LOBBY) invalidateLobby(now)
             return accept()
         }
 

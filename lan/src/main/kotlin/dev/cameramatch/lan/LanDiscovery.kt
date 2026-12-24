@@ -8,6 +8,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Looper
 import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 
 data class LanDiscoveredRoom(
@@ -149,6 +150,14 @@ class LanDiscovery internal constructor(
                                 onLost = {
                                     main.execute { if (visible[name] == generation) removeRoom(name) }
                                 },
+                                onFallback = {
+                                    main.execute {
+                                        if (visible[name] == generation) {
+                                            trackers.remove(name)?.close()
+                                            queueResolution(name)
+                                        }
+                                    }
+                                },
                             )
                         } catch (_: RuntimeException) {
                             null // Fall back to one-shot resolution when tracking is unavailable.
@@ -168,7 +177,7 @@ class LanDiscovery internal constructor(
         }
 
         private fun queueResolution(name: String) {
-            resolveQueue.addLast(name)
+            if (name !in resolveQueue) resolveQueue.addLast(name)
             resolveNext()
         }
 
@@ -264,6 +273,12 @@ class LanDiscovery internal constructor(
         fun stop()
         fun resolve(serviceName: String, onResolved: (ServiceRecord) -> Unit, onFailed: (Int) -> Unit)
         fun track(serviceName: String, onUpdated: (ServiceRecord) -> Unit, onLost: () -> Unit): AutoCloseable?
+        fun track(
+            serviceName: String,
+            onUpdated: (ServiceRecord) -> Unit,
+            onLost: () -> Unit,
+            onFallback: () -> Unit,
+        ): AutoCloseable? = track(serviceName, onUpdated, onLost)
     }
 
     internal interface Backend {
@@ -333,7 +348,7 @@ class LanDiscovery internal constructor(
             onLost: (String) -> Unit,
         ): DiscoveryHandle {
             val manager = nsd ?: throw IllegalStateException("NsdManagerUnavailable")
-            val found = mutableMapOf<String, NsdServiceInfo>()
+            val found = ConcurrentHashMap<String, NsdServiceInfo>()
             val listener = object : NsdManager.DiscoveryListener {
                 override fun onDiscoveryStarted(serviceType: String) = onStarted()
                 override fun onStartDiscoveryFailed(serviceType: String, code: Int) = onStartFailed(code)
@@ -375,10 +390,17 @@ class LanDiscovery internal constructor(
                     serviceName: String,
                     onUpdated: (ServiceRecord) -> Unit,
                     onLost: () -> Unit,
+                ): AutoCloseable? = track(serviceName, onUpdated, onLost) {}
+
+                override fun track(
+                    serviceName: String,
+                    onUpdated: (ServiceRecord) -> Unit,
+                    onLost: () -> Unit,
+                    onFallback: () -> Unit,
                 ): AutoCloseable? {
                     if (Build.VERSION.SDK_INT < 34) return null
                     val service = found[serviceName] ?: return null
-                    return trackApi34(manager, service, onUpdated, onLost)
+                    return trackApi34(manager, service, onUpdated, onLost, onFallback)
                 }
             }
         }
@@ -395,12 +417,15 @@ class LanDiscovery internal constructor(
             service: NsdServiceInfo,
             onUpdated: (ServiceRecord) -> Unit,
             onLost: () -> Unit,
+            onFallback: () -> Unit,
         ): AutoCloseable? {
             var active = true
             val tracker = object : NsdManager.ServiceInfoCallback {
                 override fun onServiceInfoCallbackRegistrationFailed(code: Int) {
-                    if (active) onLost()
-                    active = false
+                    if (active) {
+                        active = false
+                        onFallback()
+                    }
                 }
 
                 override fun onServiceUpdated(info: NsdServiceInfo) {
@@ -416,8 +441,10 @@ class LanDiscovery internal constructor(
             return try {
                 manager.registerServiceInfoCallback(service, main, tracker)
                 AutoCloseable {
-                    if (active) runCatching { manager.unregisterServiceInfoCallback(tracker) }
-                    active = false
+                    if (active) {
+                        active = false
+                        runCatching { manager.unregisterServiceInfoCallback(tracker) }
+                    }
                 }
             } catch (_: RuntimeException) {
                 null

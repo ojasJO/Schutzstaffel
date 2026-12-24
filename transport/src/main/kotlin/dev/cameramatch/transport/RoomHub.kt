@@ -5,6 +5,8 @@ import dev.cameramatch.authority.AuthorityClock
 import dev.cameramatch.authority.CommandGuardRejection
 import dev.cameramatch.authority.CommandRequest
 import dev.cameramatch.authority.CommandStatus
+import dev.cameramatch.authority.ResumeFailure
+import dev.cameramatch.authority.ResumeResult
 import dev.cameramatch.authority.RoomAuthority
 import dev.cameramatch.authority.RoomUpdate
 import dev.cameramatch.authority.SessionHandle
@@ -21,9 +23,13 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -163,7 +169,7 @@ class RoomHub(
                 ClientEnvelope.BodyCase.APPROVE_JOIN -> approve(this, room, message.approveJoin)
                 ClientEnvelope.BodyCase.REQUEST_SNAPSHOT -> snapshot(room.authority.snapshot)
                 ClientEnvelope.BodyCase.LEAVE -> {
-                    room.authority.leave(handle).get(5, TimeUnit.SECONDS)
+                    if (awaitAuthority(this, room.authority.leave(handle)) is AuthorityCall.Failed) return
                     close()
                 }
                 else -> applyCommand(room, handle, message)
@@ -208,7 +214,10 @@ class RoomHub(
             }
             val id = match.toLongOrNull() ?: return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
             val request = CommandRequest(id, sequence, command, expectedRosterRevision)
-            val reply = room.authority.command(handle, request).get(5, TimeUnit.SECONDS)
+            val reply = when (val call = awaitAuthority(this, room.authority.command(handle, request))) {
+                is AuthorityCall.Ok -> call.value
+                AuthorityCall.Failed -> return
+            }
             if (reply.status == CommandStatus.PROCESSED) {
                 if (processedMatch != id) { processedMatch = id; lastProcessed = 0 }
                 lastProcessed = maxOf(lastProcessed, sequence)
@@ -279,8 +288,14 @@ class RoomHub(
             else -> null
         } ?: return peer.error(RejectionReason.REJECTION_REASON_ROOM_NOT_FOUND)
         val snapshot = room.authority.snapshot
-        if (snapshot.phase != Phase.LOBBY || snapshot.players.size >= maxPlayersFor(snapshot.rules.mode)) {
+        if (!isModeQualified(snapshot.rules.mode)) {
+            return peer.error(RejectionReason.REJECTION_REASON_GROUP_UNQUALIFIED)
+        }
+        if (snapshot.players.size >= maxPlayersFor(snapshot.rules.mode)) {
             return peer.error(RejectionReason.REJECTION_REASON_ROOM_FULL)
+        }
+        if (snapshot.phase != Phase.LOBBY) {
+            return peer.error(RejectionReason.REJECTION_REASON_WRONG_PHASE)
         }
         if (hosting == Hosting.LAN) {
             if (System.currentTimeMillis() / 1000 >= room.expiresAtEpochSeconds ||
@@ -310,21 +325,77 @@ class RoomHub(
         else request.peer.error(RejectionReason.REJECTION_REASON_ADMISSION_DENIED)
     }
 
+    private sealed interface AuthorityCall<out T> {
+        data class Ok<T>(val value: T) : AuthorityCall<T>
+        data object Failed : AuthorityCall<Nothing>
+    }
+
+    private fun <T> awaitAuthority(peer: Peer, future: CompletableFuture<T>): AuthorityCall<T> = try {
+        AuthorityCall.Ok(future.get(5, TimeUnit.SECONDS))
+    } catch (error: ExecutionException) {
+        val reason = if (error.cause is RejectedExecutionException) {
+            RejectionReason.REJECTION_REASON_SERVER_BUSY
+        } else {
+            RejectionReason.REJECTION_REASON_PROTOCOL
+        }
+        peer.error(reason)
+        AuthorityCall.Failed
+    } catch (_: TimeoutException) {
+        peer.error(RejectionReason.REJECTION_REASON_SERVER_BUSY)
+        AuthorityCall.Failed
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        peer.error(RejectionReason.REJECTION_REASON_SERVER_BUSY)
+        AuthorityCall.Failed
+    }
+
     private fun addPeer(room: ManagedRoom, peer: Peer) {
-        val welcome = room.authority.join().get(5, TimeUnit.SECONDS)
-            ?: return peer.error(RejectionReason.REJECTION_REASON_ROOM_FULL)
+        val welcome = when (val call = awaitAuthority(peer, room.authority.join())) {
+            is AuthorityCall.Ok -> call.value
+            AuthorityCall.Failed -> return
+        } ?: return peer.error(
+            room.authority.snapshot.let { snapshot ->
+                when {
+                    !isModeQualified(snapshot.rules.mode) -> RejectionReason.REJECTION_REASON_GROUP_UNQUALIFIED
+                    snapshot.players.size >= maxPlayersFor(snapshot.rules.mode) -> RejectionReason.REJECTION_REASON_ROOM_FULL
+                    snapshot.phase != Phase.LOBBY -> RejectionReason.REJECTION_REASON_WRONG_PHASE
+                    else -> RejectionReason.REJECTION_REASON_ROOM_FULL
+                }
+            },
+        )
+        if (peer.isClosed) {
+            room.authority.disconnect(welcome.session)
+            return
+        }
         room.peers[welcome.session.slot] = peer
         peer.attach(room.id, room.locator, welcome, 0)
     }
 
     private fun resume(peer: Peer, request: Resume) {
         val room = rooms[request.roomId] ?: return peer.error(RejectionReason.REJECTION_REASON_ROOM_NOT_FOUND)
-        val welcome = room.authority.resume(request.reconnectToken.toStringUtf8()).get(5, TimeUnit.SECONDS)
-            ?: return peer.error(RejectionReason.REJECTION_REASON_UNAUTHENTICATED)
+        val result = when (val call = awaitAuthority(peer, room.authority.resumeWithResult(request.reconnectToken.toStringUtf8()))) {
+            is AuthorityCall.Ok -> call.value
+            AuthorityCall.Failed -> return
+        }
+        val accepted = when (result) {
+            is ResumeResult.Accepted -> result
+            is ResumeResult.Rejected -> {
+                val reason = when (result.reason) {
+                    ResumeFailure.INVALID_TOKEN -> RejectionReason.REJECTION_REASON_UNAUTHENTICATED
+                    ResumeFailure.WRONG_PHASE -> RejectionReason.REJECTION_REASON_WRONG_PHASE
+                    ResumeFailure.EXPIRED -> RejectionReason.REJECTION_REASON_ROOM_EXPIRED
+                }
+                return peer.error(reason)
+            }
+        }
+        val welcome = accepted.welcome
+        if (peer.isClosed) {
+            room.authority.disconnect(welcome.session)
+            return
+        }
         val previous = room.peers.put(welcome.session.slot, peer)
+        peer.attach(room.id, room.locator, welcome, accepted.lastProcessedSequence)
         previous?.close()
-        val last = room.authority.lastProcessedSequence(welcome.session).get(5, TimeUnit.SECONDS)
-        peer.attach(room.id, room.locator, welcome, last)
     }
 
     private fun maxPlayersFor(mode: Mode): Int =

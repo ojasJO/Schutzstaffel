@@ -30,6 +30,11 @@ fun interface AuthorityClock {
 class SessionHandle internal constructor(val slot: Int, val generation: Long)
 
 data class SessionWelcome(val session: SessionHandle, val reconnectToken: String, val snapshot: RoomState)
+enum class ResumeFailure { INVALID_TOKEN, WRONG_PHASE, EXPIRED }
+sealed interface ResumeResult {
+    data class Accepted(val welcome: SessionWelcome, val lastProcessedSequence: Long) : ResumeResult
+    data class Rejected(val reason: ResumeFailure) : ResumeResult
+}
 data class RoomUpdate(val state: RoomState, val events: List<GameEvent>)
 
 data class CommandRequest(
@@ -138,18 +143,38 @@ class RoomAuthority(
         true
     }
 
-    fun resume(reconnectToken: String): CompletableFuture<SessionWelcome?> = submit { at ->
+    fun resume(reconnectToken: String): CompletableFuture<SessionWelcome?> =
+        resumeWithResult(reconnectToken).thenApply { result -> (result as? ResumeResult.Accepted)?.welcome }
+
+    fun resumeWithResult(reconnectToken: String): CompletableFuture<ResumeResult> = submit { at ->
         reduce(RoomInput.Tick, at)
-        if (reconnectToken.length != 43) return@submit null
-        val session = sessions.values.singleOrNull { secureEquals(it.token, reconnectToken) } ?: return@submit null
-        val player = state.players[session.slot] ?: return@submit null
-        if (player.departed) return@submit null
-        if (!player.connected) reduce(RoomInput.Resume(session.slot), at)
-        if (state.players[session.slot]?.connected != true) return@submit null
+        if (reconnectToken.length != 43) return@submit ResumeResult.Rejected(ResumeFailure.INVALID_TOKEN)
+        val session = sessions.values.singleOrNull { secureEquals(it.token, reconnectToken) }
+            ?: return@submit ResumeResult.Rejected(ResumeFailure.INVALID_TOKEN)
+        if (state.phase == Phase.CLOSED || state.phase == Phase.ABORTED) {
+            return@submit ResumeResult.Rejected(ResumeFailure.WRONG_PHASE)
+        }
+        val player = state.players[session.slot] ?: return@submit ResumeResult.Rejected(ResumeFailure.EXPIRED)
+        if (player.departed) return@submit ResumeResult.Rejected(ResumeFailure.EXPIRED)
+        if (!player.connected) {
+            val reply = reduce(RoomInput.Resume(session.slot), at)
+            if (reply?.accepted != true) {
+                val failure = when (reply?.reason) {
+                    Reason.WRONG_PHASE -> ResumeFailure.WRONG_PHASE
+                    Reason.RESERVATION_EXPIRED -> ResumeFailure.EXPIRED
+                    else -> ResumeFailure.INVALID_TOKEN
+                }
+                return@submit ResumeResult.Rejected(failure)
+            }
+        }
+        if (state.players[session.slot]?.connected != true) {
+            return@submit ResumeResult.Rejected(ResumeFailure.EXPIRED)
+        }
         val handle = SessionHandle(session.slot, ++session.generation)
         session.handle = handle
         session.token = token()
-        SessionWelcome(handle, session.token, state)
+        val last = if (session.matchId == state.matchId) session.highWater else 0L
+        ResumeResult.Accepted(SessionWelcome(handle, session.token, state), last)
     }
 
     fun lastProcessedSequence(handle: SessionHandle): CompletableFuture<Long> = submit {
