@@ -64,14 +64,15 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
         val worker = Executors.newSingleThreadExecutor()
         val model = AtomicReference<YolactModel>()
         var disposed = false
-        val camera = CameraSession(preview, activity, {
+        lateinit var camera: CameraSession
+        camera = CameraSession(preview, activity, {
             status = it
             if (it != CameraStatus.Streaming) observation = null
         }, worker) { frame ->
             val engine = model.get()
             val output = engine?.observe(frame)
             if (output != null) activity.mainExecutor.execute {
-                if (!disposed && output.transformGeneration == session?.previewGeneration) {
+                if (!disposed && output.transformGeneration == camera.previewGeneration) {
                     observation = output
                     if (BuildConfig.DEBUG) output.timing?.let { timing ->
                         val delivered = SystemClock.elapsedRealtimeNanos()

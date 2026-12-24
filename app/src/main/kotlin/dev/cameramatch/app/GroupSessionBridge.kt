@@ -68,12 +68,13 @@ internal class GroupSessionBridge {
         generation: Long,
         view: TorsoView,
         sample: EnrollmentSample,
+        maxAgeNanos: Long = 100_000_000L,
     ): GroupCalibration? {
         val active = gallery ?: return null
         if (snapshot.phase != RoomPhase.ROOM_PHASE_CALIBRATION || !snapshot.hasCalibrationSubject()) return null
         val subject = snapshot.calibrationSubject
         if (subject == localSlot) return null
-        if (assessReticle(observation, center, nowNanos, generation) != ReticleResult.VISIBLE_PERSON) return null
+        if (assessReticle(observation, center, nowNanos, generation, maxAgeNanos) != ReticleResult.VISIBLE_PERSON) return null
         val feature = observation.features.singleOrNull() ?: return null
         if (!active.enroll(snapshot.rosterRevision, subject, observation.frameId, view, sample, feature)) return null
         lastFrame = null
@@ -86,9 +87,10 @@ internal class GroupSessionBridge {
         center: Point,
         nowNanos: Long,
         generation: Long,
+        maxAgeNanos: Long = 100_000_000L,
     ): PlayerState? {
         val active = gallery ?: return null
-        val assessment = assessGroupReticle(observation, center, nowNanos, generation)
+        val assessment = assessGroupReticle(observation, center, nowNanos, generation, maxAgeNanos)
         val maskIndex = assessment.maskIndex ?: return null
         if (assessment.result != ReticleResult.VISIBLE_PERSON) return null
         val cached = lastFrame?.takeIf {

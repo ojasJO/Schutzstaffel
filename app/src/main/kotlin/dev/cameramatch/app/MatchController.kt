@@ -239,6 +239,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         when (message.bodyCase) {
             ServerEnvelope.BodyCase.WELCOME -> {
                 resetSequenceOnSnapshot = true
+                bestRttMs = Long.MAX_VALUE
                 groupGallery.clear()
                 groupCalibration = null
                 dropDelayedShots()
@@ -290,6 +291,8 @@ internal class MatchController(private val context: Context) : AutoCloseable {
                 else if (ack.sequence in pending) acknowledged = acknowledged + (ack.sequence to ack.revision)
                 if (ack.reason == RejectionReason.REJECTION_REASON_OUT_OF_ORDER) {
                     link?.send(envelope().setRequestSnapshot(RequestSnapshot.getDefaultInstance()).build())
+                } else if (!ack.accepted && ack.reason != RejectionReason.REJECTION_REASON_UNSPECIFIED) {
+                    status = rejectionMessage(ack.reason)
                 }
             }
             ServerEnvelope.BodyCase.EVENT -> {
@@ -315,14 +318,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
             ServerEnvelope.BodyCase.ABORTED -> aborted = message.aborted
             ServerEnvelope.BodyCase.ERROR -> {
                 val reason = message.error.reason
-                status = when (reason) {
-                    RejectionReason.REJECTION_REASON_ADMISSION_DENIED -> "The invitation was denied or has expired."
-                    RejectionReason.REJECTION_REASON_ROOM_NOT_FOUND -> "Room not found."
-                    RejectionReason.REJECTION_REASON_ROOM_FULL -> "The room is full or the match has started."
-                    RejectionReason.REJECTION_REASON_UNAUTHENTICATED -> "Room recovery is no longer available."
-                    RejectionReason.REJECTION_REASON_GROUP_UNQUALIFIED -> "Group play is not enabled for this room yet."
-                    else -> "The host rejected the request."
-                }
+                status = rejectionMessage(reason)
                 if (welcome == null || disconnected) {
                     link?.close()
                     link = null
@@ -379,9 +375,10 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         generation: Long,
         view: TorsoView,
         sample: EnrollmentSample,
+        maxAgeNanos: Long = 100_000_000L,
     ): GroupCalibration? {
         val state = snapshot ?: return null
-        val updated = groupGallery.enrollSample(state, observation, center, nowNanos, generation, view, sample)
+        val updated = groupGallery.enrollSample(state, observation, center, nowNanos, generation, view, sample, maxAgeNanos)
         if (updated != null) groupCalibration = updated
         return updated
     }
@@ -391,17 +388,20 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         center: Point,
         nowNanos: Long,
         generation: Long,
+        maxAgeNanos: Long = 100_000_000L,
     ): PlayerState? {
         val state = snapshot ?: return null
-        return groupGallery.attributeTarget(state, observation, center, nowNanos, generation)
+        return groupGallery.attributeTarget(state, observation, center, nowNanos, generation, maxAgeNanos)
     }
 
     fun rematch() = control { state -> setRematch(Rematch.newBuilder().setPreviousMatchId(state.matchId)) }
 
     fun approve(approved: Boolean) {
         val request = admission ?: return
-        link?.send(envelope().setApproveJoin(ApproveJoin.newBuilder().setRequestId(request.requestId).setApproved(approved)).build())
-        admission = null
+        if (!connected) return
+        if (link?.send(envelope().setApproveJoin(ApproveJoin.newBuilder().setRequestId(request.requestId).setApproved(approved)).build()) == true) {
+            admission = null
+        }
     }
 
     fun shoot(target: PlayerState?) {
@@ -524,6 +524,9 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         connecting = false
         disconnected = true
         pending = emptyMap()
+        reloadAfterShots = false
+        invitation = null
+        admission = null
         status = "Connection lost. Trying to rejoin…"
         if (welcome != null && remote != null && reconnectDeadline == 0L) {
             reconnectDeadline = SystemClock.elapsedRealtime() + 10_000
@@ -534,11 +537,37 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     private fun disconnectHost(message: String) {
         status = message
         disconnected = true
+        reloadAfterShots = false
+        invitation = null
+        admission = null
         val host = hosting
         hosting = null
         val old = link
         link = null
         executor.execute { old?.close(); host?.close() }
+    }
+
+    private fun rejectionMessage(reason: RejectionReason): String = when (reason) {
+        RejectionReason.REJECTION_REASON_ADMISSION_DENIED -> "The invitation was denied or has expired."
+        RejectionReason.REJECTION_REASON_ROOM_NOT_FOUND -> "Room not found."
+        RejectionReason.REJECTION_REASON_ROOM_FULL -> "The room is full or the match has started."
+        RejectionReason.REJECTION_REASON_UNAUTHENTICATED -> "Room recovery is no longer available."
+        RejectionReason.REJECTION_REASON_GROUP_UNQUALIFIED -> "Group play is not enabled for this room yet."
+        RejectionReason.REJECTION_REASON_NOT_OWNER -> "Only the room owner can do that."
+        RejectionReason.REJECTION_REASON_STALE_ROSTER -> "The roster changed. Please try again."
+        RejectionReason.REJECTION_REASON_NOT_READY -> "Not all players are ready yet."
+        RejectionReason.REJECTION_REASON_WRONG_PHASE -> "That action isn't available right now."
+        RejectionReason.REJECTION_REASON_ROOM_EXPIRED -> "The room has expired."
+        RejectionReason.REJECTION_REASON_RATE_LIMITED -> "Too many requests. Slow down briefly."
+        RejectionReason.REJECTION_REASON_SERVER_BUSY -> "The host is busy. Please try again."
+        RejectionReason.REJECTION_REASON_COOLDOWN -> "Weapon cooling down."
+        RejectionReason.REJECTION_REASON_RELOADING -> "Still reloading."
+        RejectionReason.REJECTION_REASON_EMPTY -> "Out of ammo. Reload first."
+        RejectionReason.REJECTION_REASON_FULL_MAGAZINE -> "Magazine is already full."
+        RejectionReason.REJECTION_REASON_ELIMINATED -> "Wait to respawn."
+        RejectionReason.REJECTION_REASON_WRONG_LIFE -> "That action expired after respawning."
+        RejectionReason.REJECTION_REASON_WRONG_MATCH -> "That action belonged to an earlier match."
+        else -> "The host rejected the request."
     }
 
     private fun envelope() = ClientEnvelope.newBuilder().setMajor(ProtocolVersion.MAJOR).setMinor(ProtocolVersion.MINOR)
