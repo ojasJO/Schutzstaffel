@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -61,6 +62,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -564,32 +566,10 @@ internal fun SubScreenFrame(
             .padding(horizontal = 24.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                BackLinkButton(onClick = onBack)
-                Column {
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = AltPalette.SoftBlack,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AltPalette.SoftInkMuted,
-                        )
-                    }
-                }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            MenuScreenHeader(title, onBack)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = AltPalette.SoftInkMuted)
             }
         }
         Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
@@ -598,6 +578,27 @@ internal fun SubScreenFrame(
         if (trailingAction != null) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { trailingAction() }
         }
+    }
+}
+
+@Composable
+internal fun MenuScreenHeader(title: String, onBack: () -> Unit) {
+    val backLabel = stringResource(R.string.back)
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier.align(Alignment.TopStart).size(48.dp)
+                .semantics { contentDescription = backLabel },
+        ) {
+            BackChevronIcon(size = 20.dp)
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.headlineMedium,
+            color = AltPalette.SoftBlack,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 56.dp).semantics { heading() },
+        )
     }
 }
 

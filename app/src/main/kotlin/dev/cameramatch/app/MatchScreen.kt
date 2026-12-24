@@ -362,23 +362,22 @@ internal fun MatchScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .safeDrawingPadding()
-                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                            .padding(horizontal = 24.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
+                        if (client.welcome == null) {
+                            MenuScreenHeader(
+                                title = if (online) "Internet play" else stringResource(R.string.play_together),
+                                onBack = goHome,
+                            )
+                        } else {
                             Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 if (lightMenu) {
-                                    BackLinkButton(
-                                        text = if (client.welcome == null) stringResource(R.string.back) else "Leave room",
-                                        onClick = goHome,
-                                    )
+                                    BackLinkButton(text = "Leave room", onClick = goHome)
                                 } else {
                                     HudPill(padding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
                                         TextButton(onClick = goHome, modifier = Modifier.heightIn(min = 40.dp)) {
@@ -386,17 +385,9 @@ internal fun MatchScreen(
                                         }
                                     }
                                 }
-                                if (client.welcome == null) {
-                                    Text(
-                                        if (online) "Internet play" else stringResource(R.string.play_together),
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        color = AltPalette.SoftBlack,
-                                        modifier = Modifier.semantics { heading() },
-                                    )
+                                if (phase != RoomPhase.ROOM_PHASE_RESULTS) {
+                                    FlowStepBar(currentStep = stepIndex, darkSurface = !lightMenu)
                                 }
-                            }
-                            if (client.welcome != null && phase != RoomPhase.ROOM_PHASE_RESULTS) {
-                                FlowStepBar(currentStep = stepIndex, darkSurface = !lightMenu)
                             }
                         }
 
