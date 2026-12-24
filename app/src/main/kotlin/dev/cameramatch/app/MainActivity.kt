@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -142,6 +143,7 @@ private enum class Route(val label: Int) {
     Guide(R.string.how_to_play),
     Settings(R.string.settings),
     CameraCheck(R.string.camera_check),
+    MockMatch(R.string.app_name),
 }
 
 internal enum class CameraPermission { Request, Retry, Settings, Granted, Unavailable }
@@ -169,8 +171,20 @@ private fun GameShell(
         CameraDiagnostic(activity, goHome)
         return
     }
+    if (BuildConfig.DEBUG && route == Route.MockMatch) {
+        MockMatchScreen(onExit = goHome)
+        return
+    }
     if (route == Route.Local) {
-        MatchScreen(activity, online = false, cameraPermission, requestCamera, openSettings, goHome)
+        MatchScreen(
+            activity = activity,
+            online = false,
+            permission = cameraPermission,
+            requestCamera = requestCamera,
+            openSettings = openSettings,
+            goHome = goHome,
+            onOpenMock = if (BuildConfig.DEBUG) ({ route = Route.MockMatch }) else null,
+        )
         return
     }
 
@@ -202,7 +216,7 @@ private fun GameShell(
                     ) {
                         CameraPermissionCard(cameraPermission, requestCamera, openSettings)
                     }
-                    Route.Local -> Unit
+                    Route.Local, Route.MockMatch -> Unit
                 }
             }
         }
@@ -214,10 +228,10 @@ private fun FirstLaunchIntro(onComplete: () -> Unit) {
     MenuBackdrop(showArchitecturalArt = true) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val wide = maxWidth >= 640.dp
-            Box(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 20.dp)) {
+            Box(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 14.dp)) {
                 TextButton(
                     onClick = onComplete,
-                    modifier = Modifier.align(Alignment.TopEnd).heightIn(min = 48.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).heightIn(min = 44.dp),
                 ) {
                     Text(stringResource(R.string.skip), color = AltPalette.SoftInkMuted)
                 }
@@ -226,7 +240,7 @@ private fun FirstLaunchIntro(onComplete: () -> Unit) {
                         .align(if (wide) Alignment.CenterStart else Alignment.Center)
                         .widthIn(max = if (wide) 380.dp else 460.dp)
                         .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         stringResource(R.string.intro_eyebrow),
@@ -249,11 +263,6 @@ private fun FirstLaunchIntro(onComplete: () -> Unit) {
                     Text(
                         stringResource(R.string.intro_body),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = AltPalette.SoftInkMuted,
-                    )
-                    Text(
-                        stringResource(R.string.safety_reminder),
-                        style = MaterialTheme.typography.bodySmall,
                         color = AltPalette.SoftInkMuted,
                     )
                     AltPrimaryButton(
@@ -453,23 +462,11 @@ private fun AltPrimaryButton(
 private fun HowToPlayScreen(onBack: () -> Unit, onPlay: () -> Unit) {
     SubScreenFrame(
         title = stringResource(R.string.how_to_play),
-        subtitle = stringResource(R.string.safety_reminder),
         onBack = onBack,
-        trailingAction = {
-            Button(
-                onClick = onPlay,
-                colors = primaryPillColors(),
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.heightIn(min = 44.dp),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-            ) {
-                Text(stringResource(R.string.play_together), style = MaterialTheme.typography.labelLarge)
-            }
-        },
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wide = maxWidth >= 560.dp
-            val imageHeight = if (wide) 96.dp else 130.dp
+            val imageHeight = if (wide) 88.dp else 120.dp
             val cards: @Composable (Modifier) -> Unit = { m ->
                 GuideCard(
                     modifier = m,
@@ -558,7 +555,7 @@ private fun GuideCard(
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Box(
                 modifier = Modifier
@@ -571,7 +568,7 @@ private fun GuideCard(
             }
             Text(
                 title,
-                style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 22.sp),
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 17.sp, lineHeight = 20.sp),
                 color = AltPalette.SoftBlack,
             )
             Text(
@@ -594,31 +591,32 @@ internal fun SubScreenFrame(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            MenuScreenHeader(title, onBack)
+            MenuScreenHeader(title, onBack, trailingAction = trailingAction)
             if (subtitle != null) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = AltPalette.SoftInkMuted)
             }
         }
-        Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
             content()
-        }
-        if (trailingAction != null) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { trailingAction() }
         }
     }
 }
 
 @Composable
-internal fun MenuScreenHeader(title: String, onBack: () -> Unit) {
+internal fun MenuScreenHeader(
+    title: String,
+    onBack: () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null,
+) {
     val backLabel = stringResource(R.string.back)
-    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 42.dp)) {
         IconButton(
             onClick = onBack,
-            modifier = Modifier.align(Alignment.TopStart).size(48.dp)
+            modifier = Modifier.align(Alignment.CenterStart).offset(x = (-12).dp).size(42.dp)
                 .semantics { contentDescription = backLabel },
         ) {
             BackChevronIcon(size = 20.dp)
@@ -630,6 +628,9 @@ internal fun MenuScreenHeader(title: String, onBack: () -> Unit) {
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             modifier = Modifier.align(Alignment.Center).padding(horizontal = 56.dp).semantics { heading() },
         )
+        if (trailingAction != null) {
+            Box(Modifier.align(Alignment.CenterEnd)) { trailingAction() }
+        }
     }
 }
 
@@ -662,17 +663,18 @@ internal fun CameraPermissionCard(
     permission: CameraPermission,
     requestCamera: () -> Unit,
     openSettings: () -> Unit,
+    compact: Boolean = false,
 ) {
     val isError = permission == CameraPermission.Retry || permission == CameraPermission.Settings || permission == CameraPermission.Unavailable
     Surface(
         modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(if (compact) 16.dp else 20.dp),
         color = AltPalette.WarmCard,
         border = BorderStroke(1.dp, if (isError) AltPalette.MutedRedLight.copy(alpha = 0.4f) else AltPalette.WarmBorder),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(if (compact) 12.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
         ) {
             Text(
                 when (permission) {
@@ -682,7 +684,7 @@ internal fun CameraPermissionCard(
                     CameraPermission.Granted -> "Camera ready"
                     CameraPermission.Unavailable -> "Rear camera unavailable"
                 },
-                style = MaterialTheme.typography.titleLarge,
+                style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                 color = if (isError) AltPalette.MutedRedLight else AltPalette.SoftBlack,
             )
             Text(
@@ -693,7 +695,7 @@ internal fun CameraPermissionCard(
                     CameraPermission.Granted -> stringResource(R.string.camera_preview_unavailable)
                     CameraPermission.Unavailable -> stringResource(R.string.camera_unavailable)
                 },
-                style = MaterialTheme.typography.bodyMedium,
+                style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                 color = AltPalette.SoftInkMuted,
             )
             when (permission) {
@@ -711,7 +713,7 @@ internal fun CameraPermissionCard(
                     onClick = openSettings,
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, AltPalette.SoftBlack),
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    modifier = Modifier.heightIn(min = if (compact) 40.dp else 44.dp),
                 ) {
                     Text(stringResource(R.string.app_settings), color = AltPalette.SoftBlack)
                 }

@@ -90,6 +90,7 @@ internal fun MatchScreen(
     requestCamera: () -> Unit,
     openSettings: () -> Unit,
     goHome: () -> Unit,
+    onOpenMock: (() -> Unit)? = null,
 ) {
     val client = remember(activity) { MatchController(activity.applicationContext) }
     val settings = gameSettings(activity)
@@ -343,29 +344,39 @@ internal fun MatchScreen(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .safeDrawingPadding()
-                            .padding(14.dp)
-                            .widthIn(max = 280.dp)
+                            .padding(12.dp)
+                            .widthIn(max = 300.dp)
                             .fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = AltPalette.HudSurfaceStrong,
                         border = BorderStroke(1.dp, AltPalette.HudBorder),
                     ) {
                         Column(
-                            modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            TextButton(
-                                onClick = goHome,
-                                contentPadding = PaddingValues(horizontal = 4.dp),
-                                modifier = Modifier.heightIn(min = 40.dp),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("Leave room", color = AltPalette.WarmOffWhite.copy(alpha = 0.85f))
+                                Text("Calibrate", style = MaterialTheme.typography.titleLarge, color = AltPalette.WarmOffWhite)
+                                TextButton(
+                                    onClick = goHome,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.heightIn(min = 34.dp),
+                                ) {
+                                    Text(
+                                        "Leave room",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = AltPalette.WarmOffWhite.copy(alpha = 0.85f),
+                                    )
+                                }
                             }
                             if (client.status.isNotEmpty()) {
                                 Text(client.status, style = MaterialTheme.typography.bodySmall, color = AltPalette.ChampagneGold)
                             }
                             if (state != null) {
-                                Text("Calibrate", style = MaterialTheme.typography.headlineSmall, color = AltPalette.WarmOffWhite)
                                 val calibrationAgeLimit = effectiveMaxFrameAge
                                 val calibrationStatus = when {
                                     modelFailure != null -> modelFailure
@@ -407,17 +418,34 @@ internal fun MatchScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .safeDrawingPadding()
-                            .padding(horizontal = 24.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(horizontal = 22.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (client.welcome == null) {
                             MenuScreenHeader(
                                 title = if (online) "Internet play" else stringResource(R.string.play_together),
                                 onBack = goHome,
+                                trailingAction = if (BuildConfig.DEBUG && onOpenMock != null) {
+                                    {
+                                        OutlinedButton(
+                                            onClick = onOpenMock,
+                                            shape = RoundedCornerShape(999.dp),
+                                            border = BorderStroke(1.dp, AltPalette.WarmBorder),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = AltPalette.WarmCard.copy(alpha = 0.85f),
+                                                contentColor = AltPalette.SoftInkMuted,
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier.heightIn(min = 34.dp),
+                                        ) {
+                                            Text("Mock flow", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                } else null,
                             )
                         } else {
                             Row(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
@@ -425,7 +453,7 @@ internal fun MatchScreen(
                                     BackLinkButton(text = "Leave room", onClick = goHome)
                                 } else {
                                     HudPill(padding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
-                                        TextButton(onClick = goHome, modifier = Modifier.heightIn(min = 40.dp)) {
+                                        TextButton(onClick = goHome, modifier = Modifier.heightIn(min = 36.dp)) {
                                             Text("Leave room", color = AltPalette.WarmOffWhite)
                                         }
                                     }
@@ -438,13 +466,13 @@ internal fun MatchScreen(
 
                         if (client.welcome == null) {
                             if (scanning && permission != CameraPermission.Granted) {
-                                Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
-                                    contentAlignment = Alignment.TopCenter) {
-                                    CameraPermissionCard(permission, requestCamera, openSettings)
+                                Box(Modifier.fillMaxWidth().weight(1f),
+                                    contentAlignment = Alignment.Center) {
+                                    CameraPermissionCard(permission, requestCamera, openSettings, compact = true)
                                 }
                             } else {
-                                Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
-                                    contentAlignment = Alignment.TopCenter) {
+                                Box(Modifier.fillMaxWidth().weight(1f),
+                                    contentAlignment = Alignment.Center) {
                                     ConnectForm(client, online, statusText = client.status) {
                                         scanning = true
                                         if (permission == CameraPermission.Request || permission == CameraPermission.Retry) requestCamera()
@@ -464,202 +492,315 @@ internal fun MatchScreen(
                             Surface(
                                 modifier = Modifier
                                     .align(Alignment.CenterHorizontally)
-                                    .widthIn(max = 640.dp)
+                                    .widthIn(max = 760.dp)
                                     .fillMaxWidth(),
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 color = cardColor,
                                 border = BorderStroke(1.dp, cardBorder),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(20.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     when (phase) {
                                         RoomPhase.ROOM_PHASE_LOBBY -> {
                                             val expectedRoster = if (state.rules.mode == MatchMode.MATCH_MODE_DUEL) "2" else "3–8"
-                                            Text(
-                                                "Lobby",
-                                                style = MaterialTheme.typography.headlineMedium,
-                                                color = ink,
-                                                modifier = Modifier.semantics { heading() },
-                                            )
-                                            Text(
-                                                "You are Player ${own?.slot ?: client.welcome?.slot} · ${state.playersCount}/$expectedRoster players joined.",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = inkMuted,
-                                            )
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                client.invitation?.let { InviteDisplay(it, darkSurface = !lightMenu) }
-                                                client.welcome?.takeIf { it.hasRoomLocator() }?.let {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        color = if (lightMenu) AltPalette.WarmElevated else Color(0xFF26231E),
-                                                    ) {
-                                                        Text(
-                                                            "Code ${it.roomLocator}",
-                                                            style = MaterialTheme.typography.labelLarge,
-                                                            color = ink,
-                                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                                        )
-                                                    }
+                                            val canStart = state.playersList.all { it.ready } && when (state.rules.mode) {
+                                                MatchMode.MATCH_MODE_DUEL -> state.playersCount == 2
+                                                MatchMode.MATCH_MODE_FREE_FOR_ALL -> client.qualifiedGroups.any {
+                                                    it.mode == MatchMode.MATCH_MODE_FREE_FOR_ALL && it.playerCount == state.playersCount
                                                 }
+                                                MatchMode.MATCH_MODE_TEAMS -> {
+                                                    val active = state.playersList.filter { !it.departed }
+                                                    client.qualifiedGroups.any {
+                                                        it.mode == MatchMode.MATCH_MODE_TEAMS && it.playerCount == active.size
+                                                    } && active.count { it.team == 1 } == active.size / 2 &&
+                                                        active.count { it.team == 2 } == active.size / 2
+                                                }
+                                                else -> false
                                             }
-                                            client.admission?.let { request ->
-                                                Surface(
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    color = if (lightMenu) AltPalette.WarmElevated else Color(0xFF26231E),
-                                                    border = BorderStroke(1.dp, AltPalette.ChampagneGold.copy(alpha = 0.45f)),
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                                verticalAlignment = Alignment.Top,
+                                            ) {
+                                                // Left column: room info, invite/code, admission request, mode & duration chips
+                                                Column(
+                                                    modifier = Modifier.weight(1.15f),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                                 ) {
                                                     Row(
-                                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
                                                         verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                                     ) {
-                                                        Text("Join request #${request.requestId}", color = ink, style = MaterialTheme.typography.bodyMedium)
-                                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                            Button(
-                                                                onClick = { client.approve(true) },
-                                                                colors = if (lightMenu) primaryPillColors() else ButtonDefaults.buttonColors(
-                                                                    containerColor = AltPalette.ChampagneGold,
-                                                                    contentColor = AltPalette.SoftBlack,
-                                                                ),
-                                                                shape = RoundedCornerShape(999.dp),
-                                                            ) { Text("Admit") }
-                                                            OutlinedButton(
-                                                                onClick = { client.approve(false) },
-                                                                shape = RoundedCornerShape(999.dp),
-                                                            ) { Text("Deny", color = ink) }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            if (owner && client.qualifiedGroups.isNotEmpty()) {
-                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    FilterChip(
-                                                        selected = state.rules.mode == MatchMode.MATCH_MODE_DUEL,
-                                                        onClick = {
-                                                            client.configureRoom(state.rules.toBuilder().setMode(MatchMode.MATCH_MODE_DUEL).build())
-                                                        },
-                                                        label = { Text("Duel") },
-                                                    )
-                                                    for (mode in client.qualifiedGroups.map { it.mode }.distinct()) {
-                                                        FilterChip(
-                                                            selected = state.rules.mode == mode,
-                                                            onClick = {
-                                                                val teams = if (mode == MatchMode.MATCH_MODE_TEAMS) {
-                                                                    state.playersList.sortedBy { it.slot }.mapIndexed { index, member ->
-                                                                        TeamAssignment.newBuilder().setSlot(member.slot).setTeam(index % 2 + 1).build()
-                                                                    }
-                                                                } else emptyList()
-                                                                client.configureRoom(state.rules.toBuilder().setMode(mode).build(), teams)
-                                                            },
-                                                            label = { Text(if (mode == MatchMode.MATCH_MODE_TEAMS) "Teams" else "FFA") },
+                                                        Text(
+                                                            "Lobby",
+                                                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp),
+                                                            color = ink,
+                                                            modifier = Modifier.semantics { heading() },
+                                                        )
+                                                        Text(
+                                                            "Player ${own?.slot ?: client.welcome?.slot} · ${state.playersCount}/$expectedRoster joined",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = inkMuted,
                                                         )
                                                     }
-                                                }
-                                            }
-                                            if (owner) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                for (minutes in listOf(3, 5, 10)) FilterChip(
-                                                    selected = state.rules.durationMs == minutes * 60_000,
-                                                    onClick = { client.configureDuration(minutes * 60_000) },
-                                                    label = { Text("$minutes min") },
-                                                )
-                                            }
-                                            if (permission != CameraPermission.Granted) {
-                                                CameraPermissionCard(permission, requestCamera, openSettings)
-                                            } else {
-                                                Text(
-                                                    modelFailure ?: if (cameraWarmedUp) "Camera and local model ready." else "Starting the camera and warming up the model…",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = if (modelFailure != null) (if (lightMenu) AltPalette.MutedRedLight else AltPalette.MutedRedDark) else inkMuted,
-                                                )
-                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                    Button(
-                                                        onClick = {
-                                                            if (own?.ready == true) client.setReady(false)
-                                                            else if (modelFailure == null &&
-                                                                lastAnalysis?.let { it.generation == cameraSession?.previewGeneration } == true) {
-                                                                client.setReady(true)
-                                                            }
-                                                        },
-                                                        enabled = own?.ready == true || cameraWarmedUp,
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        colors = if (lightMenu) primaryPillColors() else ButtonDefaults.buttonColors(
-                                                            containerColor = AltPalette.ChampagneGold,
-                                                            contentColor = AltPalette.SoftBlack,
-                                                        ),
-                                                        modifier = Modifier.heightIn(min = 48.dp),
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
                                                     ) {
-                                                        Text(if (own?.ready == true) "Cancel ready" else "Ready")
-                                                    }
-                                                    val canStart = state.playersList.all { it.ready } && when (state.rules.mode) {
-                                                        MatchMode.MATCH_MODE_DUEL -> state.playersCount == 2
-                                                        MatchMode.MATCH_MODE_FREE_FOR_ALL -> client.qualifiedGroups.any {
-                                                            it.mode == MatchMode.MATCH_MODE_FREE_FOR_ALL && it.playerCount == state.playersCount
+                                                        client.invitation?.let { InviteDisplay(it, darkSurface = !lightMenu) }
+                                                        client.welcome?.takeIf { it.hasRoomLocator() }?.let {
+                                                            Surface(
+                                                                shape = RoundedCornerShape(999.dp),
+                                                                color = if (lightMenu) AltPalette.WarmElevated else Color(0xFF26231E),
+                                                            ) {
+                                                                Text(
+                                                                    "Code ${it.roomLocator}",
+                                                                    style = MaterialTheme.typography.labelMedium,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = ink,
+                                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                                                )
+                                                            }
                                                         }
-                                                        MatchMode.MATCH_MODE_TEAMS -> {
-                                                            val active = state.playersList.filter { !it.departed }
-                                                            client.qualifiedGroups.any {
-                                                                it.mode == MatchMode.MATCH_MODE_TEAMS && it.playerCount == active.size
-                                                            } && active.count { it.team == 1 } == active.size / 2 &&
-                                                                active.count { it.team == 2 } == active.size / 2
-                                                        }
-                                                        else -> false
                                                     }
-                                                    if (owner) OutlinedButton(
-                                                        onClick = client::start,
-                                                        enabled = canStart,
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        modifier = Modifier.heightIn(min = 48.dp),
-                                                    ) { Text("Start calibration", color = ink) }
+                                                    client.admission?.let { request ->
+                                                        Surface(
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            color = if (lightMenu) AltPalette.WarmElevated else Color(0xFF26231E),
+                                                            border = BorderStroke(1.dp, AltPalette.ChampagneGold.copy(alpha = 0.45f)),
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                            ) {
+                                                                Text("Request #${request.requestId}", color = ink, style = MaterialTheme.typography.bodySmall)
+                                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                                    Button(
+                                                                        onClick = { client.approve(true) },
+                                                                        colors = if (lightMenu) primaryPillColors() else ButtonDefaults.buttonColors(
+                                                                            containerColor = AltPalette.ChampagneGold,
+                                                                            contentColor = AltPalette.SoftBlack,
+                                                                        ),
+                                                                        shape = RoundedCornerShape(999.dp),
+                                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                                                        modifier = Modifier.height(30.dp),
+                                                                    ) { Text("Admit", style = MaterialTheme.typography.labelMedium) }
+                                                                    OutlinedButton(
+                                                                        onClick = { client.approve(false) },
+                                                                        shape = RoundedCornerShape(999.dp),
+                                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                                                        modifier = Modifier.height(30.dp),
+                                                                    ) { Text("Deny", color = ink, style = MaterialTheme.typography.labelMedium) }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    if (owner) {
+                                                        @OptIn(ExperimentalLayoutApi::class)
+                                                        FlowRow(
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                        ) {
+                                                            if (client.qualifiedGroups.isNotEmpty()) {
+                                                                FilterChip(
+                                                                    selected = state.rules.mode == MatchMode.MATCH_MODE_DUEL,
+                                                                    onClick = {
+                                                                        client.configureRoom(state.rules.toBuilder().setMode(MatchMode.MATCH_MODE_DUEL).build())
+                                                                    },
+                                                                    label = { Text("Duel", style = MaterialTheme.typography.labelMedium) },
+                                                                    modifier = Modifier.height(30.dp),
+                                                                )
+                                                                for (mode in client.qualifiedGroups.map { it.mode }.distinct()) {
+                                                                    FilterChip(
+                                                                        selected = state.rules.mode == mode,
+                                                                        onClick = {
+                                                                            val teams = if (mode == MatchMode.MATCH_MODE_TEAMS) {
+                                                                                state.playersList.sortedBy { it.slot }.mapIndexed { index, member ->
+                                                                                    TeamAssignment.newBuilder().setSlot(member.slot).setTeam(index % 2 + 1).build()
+                                                                                }
+                                                                            } else emptyList()
+                                                                            client.configureRoom(state.rules.toBuilder().setMode(mode).build(), teams)
+                                                                        },
+                                                                        label = { Text(if (mode == MatchMode.MATCH_MODE_TEAMS) "Teams" else "FFA", style = MaterialTheme.typography.labelMedium) },
+                                                                        modifier = Modifier.height(30.dp),
+                                                                    )
+                                                                }
+                                                            }
+                                                            for (minutes in listOf(3, 5, 10)) FilterChip(
+                                                                selected = state.rules.durationMs == minutes * 60_000,
+                                                                onClick = { client.configureDuration(minutes * 60_000) },
+                                                                label = { Text("${minutes}m", style = MaterialTheme.typography.labelMedium) },
+                                                                modifier = Modifier.height(30.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+
+                                                // Subtle vertical divider
+                                                Box(
+                                                    Modifier
+                                                        .width(1.dp)
+                                                        .fillMaxHeight()
+                                                        .background(cardBorder.copy(alpha = 0.7f))
+                                                )
+
+                                                // Right column: camera status, Ready & Start calibration controls
+                                                Column(
+                                                    modifier = Modifier.weight(0.85f),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    if (permission != CameraPermission.Granted) {
+                                                        CameraPermissionCard(permission, requestCamera, openSettings, compact = true)
+                                                    } else {
+                                                        Text(
+                                                            modelFailure ?: if (cameraWarmedUp) "Camera and local model ready." else "Warming up camera and model…",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = if (modelFailure != null) (if (lightMenu) AltPalette.MutedRedLight else AltPalette.MutedRedDark) else inkMuted,
+                                                        )
+                                                        Button(
+                                                            onClick = {
+                                                                if (own?.ready == true) client.setReady(false)
+                                                                else if (modelFailure == null &&
+                                                                    lastAnalysis?.let { it.generation == cameraSession?.previewGeneration } == true) {
+                                                                    client.setReady(true)
+                                                                }
+                                                            },
+                                                            enabled = own?.ready == true || cameraWarmedUp,
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            colors = if (lightMenu) primaryPillColors() else ButtonDefaults.buttonColors(
+                                                                containerColor = AltPalette.ChampagneGold,
+                                                                contentColor = AltPalette.SoftBlack,
+                                                            ),
+                                                            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
+                                                        ) {
+                                                            Text(if (own?.ready == true) "Cancel ready" else "Ready")
+                                                        }
+                                                        if (owner) {
+                                                            OutlinedButton(
+                                                                onClick = client::start,
+                                                                enabled = canStart,
+                                                                shape = RoundedCornerShape(999.dp),
+                                                                modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
+                                                            ) { Text("Start calibration", color = if (canStart) ink else inkMuted) }
+                                                            if (!canStart) {
+                                                                val hint = when {
+                                                                    state.rules.mode == MatchMode.MATCH_MODE_DUEL && state.playersCount < 2 ->
+                                                                        "Waiting for another player to join."
+                                                                    state.playersList.any { !it.ready } ->
+                                                                        "Waiting for all players to mark ready."
+                                                                    else -> "Check room mode and team balance."
+                                                                }
+                                                                Text(hint, style = MaterialTheme.typography.bodySmall, color = inkMuted)
+                                                            }
+                                                        } else {
+                                                            Text(
+                                                                "Waiting for the host to start calibration.",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = inkMuted,
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                         RoomPhase.ROOM_PHASE_RESULTS -> {
-                                            Text(
-                                                "Results",
-                                                style = MaterialTheme.typography.headlineMedium,
-                                                color = ink,
-                                                modifier = Modifier.semantics { heading() },
-                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Text(
+                                                        "Results",
+                                                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp),
+                                                        color = ink,
+                                                        modifier = Modifier.semantics { heading() },
+                                                    )
+                                                    val headline = if (state.rules.mode == MatchMode.MATCH_MODE_TEAMS) {
+                                                        val winningTeams = client.endReport?.winningTeamsList.orEmpty()
+                                                        when {
+                                                            winningTeams.size == 1 -> "Team ${winningTeams.first()} wins"
+                                                            winningTeams.size > 1 -> "Draw"
+                                                            else -> null
+                                                        }
+                                                    } else {
+                                                        val winners = client.endReport?.winningSlotsList.orEmpty()
+                                                        when {
+                                                            winners.size == 1 -> "Player ${winners.first()} wins"
+                                                            winners.size > 1 -> "Draw"
+                                                            else -> null
+                                                        }
+                                                    }
+                                                    if (headline != null) {
+                                                        Text(
+                                                            headline,
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = AltPalette.ChampagneGold,
+                                                        )
+                                                    }
+                                                }
+                                                if (owner) Button(
+                                                    onClick = client::rematch,
+                                                    colors = primaryPillColors(),
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+                                                    modifier = Modifier.heightIn(min = 38.dp),
+                                                ) { Text("Rematch") }
+                                            }
                                             if (state.rules.mode == MatchMode.MATCH_MODE_TEAMS && state.teamScoresCount > 0) {
                                                 Text(
                                                     state.teamScoresList.joinToString(" · ") { "Team ${it.team}: ${it.eliminations}" },
+                                                    style = MaterialTheme.typography.bodySmall,
                                                     color = inkMuted,
                                                 )
                                             }
-                                            if (state.rules.mode == MatchMode.MATCH_MODE_TEAMS) {
-                                                val winningTeams = client.endReport?.winningTeamsList.orEmpty()
-                                                if (winningTeams.size == 1) {
-                                                    Text("Team ${winningTeams.first()} wins", style = MaterialTheme.typography.titleLarge, color = ink)
-                                                } else if (winningTeams.size > 1) {
-                                                    Text("Draw", style = MaterialTheme.typography.titleLarge, color = ink)
+                                            val sortedPlayers = state.playersList.sortedByDescending { it.eliminations }
+                                            if (sortedPlayers.size > 3) {
+                                                val mid = (sortedPlayers.size + 1) / 2
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                                ) {
+                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        for (entry in sortedPlayers.take(mid)) {
+                                                            val accuracy = if (entry.acceptedShots == 0) 0 else entry.confirmedHits * 100 / entry.acceptedShots
+                                                            Text(
+                                                                "P${entry.slot} · ${entry.eliminations}E · ${entry.deaths}D · $accuracy%",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = inkMuted,
+                                                            )
+                                                        }
+                                                    }
+                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        for (entry in sortedPlayers.drop(mid)) {
+                                                            val accuracy = if (entry.acceptedShots == 0) 0 else entry.confirmedHits * 100 / entry.acceptedShots
+                                                            Text(
+                                                                "P${entry.slot} · ${entry.eliminations}E · ${entry.deaths}D · $accuracy%",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = inkMuted,
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             } else {
-                                                val winners = client.endReport?.winningSlotsList.orEmpty()
-                                                if (winners.size == 1) {
-                                                    Text("Player ${winners.first()} wins", style = MaterialTheme.typography.titleLarge, color = ink)
-                                                } else if (winners.size > 1) {
-                                                    Text("Draw", style = MaterialTheme.typography.titleLarge, color = ink)
+                                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    for (entry in sortedPlayers) {
+                                                        val accuracy = if (entry.acceptedShots == 0) 0 else entry.confirmedHits * 100 / entry.acceptedShots
+                                                        Text(
+                                                            "Player ${entry.slot} · ${entry.eliminations} eliminations · ${entry.deaths} deaths · $accuracy% accuracy",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = inkMuted,
+                                                        )
+                                                    }
                                                 }
                                             }
-                                            for (entry in state.playersList.sortedByDescending { it.eliminations }) {
-                                                val accuracy = if (entry.acceptedShots == 0) 0 else entry.confirmedHits * 100 / entry.acceptedShots
-                                                Text(
-                                                    "Player ${entry.slot} · ${entry.eliminations} eliminations · ${entry.deaths} deaths · $accuracy% accuracy",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = inkMuted,
-                                                )
-                                            }
-                                            if (owner) Button(
-                                                onClick = client::rematch,
-                                                colors = primaryPillColors(),
-                                                shape = RoundedCornerShape(999.dp),
-                                                modifier = Modifier.heightIn(min = 48.dp),
-                                            ) { Text("Rematch") }
                                         }
                                         RoomPhase.ROOM_PHASE_ABORTED, RoomPhase.ROOM_PHASE_CLOSED -> {
                                             Text("The room ended.", style = MaterialTheme.typography.titleLarge, color = ink)
@@ -716,7 +857,7 @@ private fun CalibrationContent(
                 contentColor = AltPalette.SoftBlack,
             ),
             shape = RoundedCornerShape(999.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
         ) {
             Text(if (own?.calibrated == true) "Calibrated" else "Confirm calibration")
         }
@@ -737,13 +878,17 @@ private fun CalibrationContent(
                 style = MaterialTheme.typography.bodySmall,
                 color = inkMuted,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 for (view in TorsoView.entries) {
                     val count = stageSamples[view] ?: 0
                     OutlinedButton(
                         enabled = canSample,
                         shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 38.dp),
                         onClick = {
                             val gen = cameraSession?.previewGeneration ?: return@OutlinedButton
                             val capturedAt = SystemClock.elapsedRealtimeNanos()
@@ -756,8 +901,10 @@ private fun CalibrationContent(
                         },
                     ) {
                         Text(
-                            "${view.name.lowercase().replaceFirstChar { it.uppercase() }} ($count/2)",
+                            "${view.name.lowercase().replaceFirstChar { it.uppercase() }} $count/2",
                             color = ink,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -778,7 +925,7 @@ private fun CalibrationContent(
                     contentColor = AltPalette.SoftBlack,
                 ),
                 shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
             ) {
                 Text(
                     when {
@@ -838,7 +985,7 @@ private fun FlowStepBar(currentStep: Int, darkSurface: Boolean) {
 @Composable
 private fun StatusBanner(text: String, darkSurface: Boolean) {
     Surface(
-        modifier = Modifier.fillMaxWidth().widthIn(max = 640.dp),
+        modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp),
         shape = RoundedCornerShape(14.dp),
         color = if (darkSurface) AltPalette.HudSurfaceStrong else AltPalette.WarmCard,
         border = BorderStroke(1.dp, if (darkSurface) AltPalette.HudBorder else AltPalette.ChampagneGold.copy(alpha = 0.55f)),
@@ -847,7 +994,7 @@ private fun StatusBanner(text: String, darkSurface: Boolean) {
             text = text,
             style = MaterialTheme.typography.bodySmall,
             color = if (darkSurface) AltPalette.WarmOffWhite else AltPalette.SoftBlack,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
         )
     }
 }
@@ -876,7 +1023,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (online) {
             Surface(
@@ -919,18 +1066,18 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                         border = BorderStroke(1.dp, AltPalette.WarmBorder),
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxHeight(),
+                            verticalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    HostSignalIcon(color = AltPalette.ChampagneGold, size = 24.dp)
+                                    HostSignalIcon(color = AltPalette.ChampagneGold, size = 22.dp)
                                     Text(
                                         "Host a room",
-                                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
+                                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 22.sp),
                                         color = AltPalette.SoftBlack,
                                     )
                                 }
@@ -938,9 +1085,11 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                     "Start a local session on shared Wi-Fi or hotspot.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = AltPalette.SoftInkMuted,
+                                    maxLines = 2,
                                 )
                             }
                             Column(
+                                modifier = Modifier.padding(top = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
@@ -949,14 +1098,14 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                     onClick = client::createLan,
                                     colors = primaryPillColors(),
                                     shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
                                 ) {
                                     Text(if (client.connecting) "Starting…" else "Host")
                                 }
                                 TextButton(
                                     enabled = !client.connecting,
                                     onClick = client::browse,
-                                    modifier = Modifier.heightIn(min = 36.dp),
+                                    modifier = Modifier.heightIn(min = 34.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
                                 ) {
                                     Text(
@@ -978,18 +1127,18 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                         border = BorderStroke(1.dp, AltPalette.ChampagneGold.copy(alpha = 0.72f)),
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxHeight(),
+                            verticalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    QrFrameIcon(color = AltPalette.ChampagneGold, size = 24.dp)
+                                    QrFrameIcon(color = AltPalette.ChampagneGold, size = 22.dp)
                                     Text(
                                         "Join a room",
-                                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
+                                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 22.sp),
                                         color = AltPalette.SoftBlack,
                                     )
                                 }
@@ -997,15 +1146,19 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                     "Scan the host’s QR code or paste an invitation.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = AltPalette.SoftInkMuted,
+                                    maxLines = 2,
                                 )
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(
+                                modifier = Modifier.padding(top = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 Button(
                                     enabled = !client.connecting,
                                     onClick = scan,
                                     colors = primaryPillColors(),
                                     shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
                                 ) {
                                     Text("Scan QR code")
                                 }
@@ -1017,7 +1170,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(40.dp)
+                                            .height(38.dp)
                                             .clip(RoundedCornerShape(999.dp))
                                             .background(AltPalette.WarmOffWhite)
                                             .border(1.dp, AltPalette.WarmBorder, RoundedCornerShape(999.dp))
@@ -1050,7 +1203,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                             if (invite != null) AltPalette.SoftBlack else AltPalette.WarmBorder,
                                         ),
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(40.dp),
+                                        modifier = Modifier.height(38.dp),
                                     ) {
                                         Text(
                                             "Join",
@@ -1092,7 +1245,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
             }
         }
 
-        // Single-line footer: shows active error/status inline OR the safety reminder.
+        // Show active error/status inline when present.
         if (statusText.isNotEmpty()) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
@@ -1106,12 +1259,6 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
                 )
             }
-        } else {
-            Text(
-                stringResource(R.string.safety_reminder),
-                style = MaterialTheme.typography.bodySmall,
-                color = AltPalette.SoftInkMuted,
-            )
         }
     }
 }
@@ -1123,9 +1270,14 @@ private fun InviteDisplay(invite: LanInvitation, darkSurface: Boolean) {
         onClick = { open = true },
         shape = RoundedCornerShape(999.dp),
         border = BorderStroke(1.dp, AltPalette.ChampagneGold),
-        modifier = Modifier.heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+        modifier = Modifier.heightIn(min = 38.dp),
     ) {
-        Text("Share invitation", color = if (darkSurface) AltPalette.WarmOffWhite else AltPalette.SoftBlack)
+        Text(
+            "Share invitation",
+            style = MaterialTheme.typography.labelMedium,
+            color = if (darkSurface) AltPalette.WarmOffWhite else AltPalette.SoftBlack,
+        )
     }
     if (!open) return
     val clipboard = LocalClipboard.current
@@ -1136,16 +1288,24 @@ private fun InviteDisplay(invite: LanInvitation, darkSurface: Boolean) {
         titleContentColor = AltPalette.SoftBlack,
         textContentColor = AltPalette.SoftInkMuted,
         shape = RoundedCornerShape(22.dp),
-        title = { Text("Room invitation", style = MaterialTheme.typography.headlineSmall) },
+        title = { Text("Room invitation", style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
                 val qr = remember(invite) { LanQr.encode(invite).asImageBitmap() }
                 Image(
                     qr,
                     contentDescription = "Room invitation QR code",
-                    modifier = Modifier.size(180.dp).clip(RoundedCornerShape(12.dp)),
+                    modifier = Modifier.size(136.dp).clip(RoundedCornerShape(10.dp)),
                 )
-                Text("Scan this code on the other phone, or copy the invitation string.")
+                Text(
+                    "Scan this code on the other phone, or copy the invitation string.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AltPalette.SoftInkMuted,
+                    modifier = Modifier.weight(1f),
+                )
             }
         },
         confirmButton = {
@@ -1158,10 +1318,13 @@ private fun InviteDisplay(invite: LanInvitation, darkSurface: Boolean) {
                 },
                 colors = primaryPillColors(),
                 shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.heightIn(min = 40.dp),
             ) { Text("Copy invitation") }
         },
         dismissButton = {
-            TextButton(onClick = { open = false }) { Text("Done", color = AltPalette.SoftInkMuted) }
+            TextButton(onClick = { open = false }, modifier = Modifier.heightIn(min = 40.dp)) {
+                Text("Done", color = AltPalette.SoftInkMuted)
+            }
         },
     )
 }
@@ -1393,10 +1556,10 @@ private fun RoundHud(
                 }
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(AltPalette.HudSurface)
-                        .border(1.dp, AltPalette.HudBorderSubtle, RoundedCornerShape(14.dp))
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(AltPalette.HudSurface.copy(alpha = 0.55f))
+                        .border(1.dp, AltPalette.HudBorderSubtle.copy(alpha = 0.25f), CircleShape)
                         .semantics {
                             role = Role.Button
                             contentDescription = "Match menu"
@@ -1405,7 +1568,7 @@ private fun RoundHud(
                         .pointerInput(Unit) { detectTapGestures { onMenu() } },
                     contentAlignment = Alignment.Center,
                 ) {
-                    MenuLinesIcon(color = AltPalette.WarmOffWhite, size = 20.dp)
+                    MenuLinesIcon(color = AltPalette.WarmOffWhite.copy(alpha = 0.85f), size = 15.dp)
                 }
             }
 

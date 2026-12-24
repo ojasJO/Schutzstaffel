@@ -16,7 +16,6 @@
     <string name="next">Next</string>
     <string name="intro_eyebrow">WELCOME TO</string>
     <string name="intro_body">A quiet, local camera game built for the space you are already in. No accounts, no cloud, no extra hardware.</string>
-    <string name="safety_reminder">Before playing: clear the play area and make sure everyone consents.</string>
     <string name="local_unavailable">Local rooms are unavailable in this build.</string>
     <string name="internet_unavailable">Internet rooms are unavailable in this build.</string>
     <string name="app_settings">Open app settings</string>

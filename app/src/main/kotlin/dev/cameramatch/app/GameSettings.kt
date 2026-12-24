@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -111,14 +112,14 @@ internal fun GameSettingsPanel(context: Context) {
         }
         val volumeCard: @Composable (Modifier) -> Unit = { m ->
             Surface(
-                modifier = m,
+                modifier = m.height(88.dp),
                 shape = RoundedCornerShape(18.dp),
                 color = AltPalette.WarmCard,
                 border = BorderStroke(1.dp, AltPalette.WarmBorder),
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -165,14 +166,14 @@ internal fun GameSettingsPanel(context: Context) {
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     mirrorCard(Modifier.fillMaxWidth())
                     motionCard(Modifier.fillMaxWidth())
                 }
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     hapticsCard(Modifier.fillMaxWidth())
                     volumeCard(Modifier.fillMaxWidth())
@@ -201,7 +202,7 @@ private fun SettingToggleCard(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Surface(
-        modifier = modifier,
+        modifier = modifier.height(88.dp),
         shape = RoundedCornerShape(18.dp),
         color = AltPalette.WarmCard,
         border = BorderStroke(1.dp, AltPalette.WarmBorder),
