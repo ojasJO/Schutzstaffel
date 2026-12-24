@@ -365,7 +365,6 @@ internal fun MatchScreen(
                             .padding(horizontal = 20.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        // Compact single-row top bar: Back + title + step progress indicator
                         Row(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -396,18 +395,20 @@ internal fun MatchScreen(
                                     )
                                 }
                             }
-                            if (phase != RoomPhase.ROOM_PHASE_RESULTS) {
+                            if (client.welcome != null && phase != RoomPhase.ROOM_PHASE_RESULTS) {
                                 FlowStepBar(currentStep = stepIndex, darkSurface = !lightMenu)
                             }
                         }
 
                         if (client.welcome == null) {
                             if (scanning && permission != CameraPermission.Granted) {
-                                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+                                    contentAlignment = Alignment.TopCenter) {
                                     CameraPermissionCard(permission, requestCamera, openSettings)
                                 }
                             } else {
-                                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+                                    contentAlignment = Alignment.TopCenter) {
                                     ConnectForm(client, online, statusText = client.status) {
                                         scanning = true
                                         if (permission == CameraPermission.Request || permission == CameraPermission.Retry) requestCamera()
@@ -868,8 +869,8 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                         border = BorderStroke(1.dp, AltPalette.WarmBorder),
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxHeight().padding(horizontal = 18.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
@@ -927,8 +928,8 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                         border = BorderStroke(1.dp, AltPalette.ChampagneGold.copy(alpha = 0.72f)),
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxHeight().padding(horizontal = 18.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
@@ -1015,7 +1016,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
 
                 if (sideBySide) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().height(186.dp),
+                        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         hostCard(Modifier.weight(1f).fillMaxHeight())

@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -263,14 +266,17 @@ private fun FirstLaunchIntro(onComplete: () -> Unit) {
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val useEdgeControls = wide && maxWidth >= 700.dp && maxHeight >= 260.dp && LocalDensity.current.fontScale <= 1.25f
         Column(
             modifier = Modifier
-                .align(if (wide) Alignment.CenterStart else Alignment.Center)
-                .widthIn(max = if (wide) 450.dp else 460.dp)
+                .align(if (useEdgeControls) Alignment.CenterStart else Alignment.TopCenter)
+                .widthIn(max = if (useEdgeControls) minOf(450.dp, maxWidth - 300.dp) else 460.dp)
                 .fillMaxWidth()
-                .padding(horizontal = if (wide) 28.dp else 20.dp, vertical = 4.dp),
+                .then(if (useEdgeControls) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                .padding(horizontal = if (wide) 28.dp else 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 10.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -288,8 +294,6 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
                     stringResource(R.string.game_tagline),
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, lineHeight = 18.sp),
                     color = AltPalette.SoftInkMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -299,19 +303,36 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
                 HomeStepRow(icon = { SightStepIcon(size = 15.dp) }, text = stringResource(R.string.step_hit))
             }
 
-            AltPrimaryButton(
-                text = stringResource(R.string.play_together),
-                onClick = { open(Route.Local) },
-                modifier = Modifier.fillMaxWidth(if (wide) 0.62f else 1f),
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(0.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            if (!useEdgeControls) {
+                AltPrimaryButton(stringResource(R.string.play_together), { open(Route.Local) }, Modifier.fillMaxWidth())
+                FlowRow {
+                    SecondaryHomeLink(stringResource(R.string.menu_practice)) { open(Route.CameraCheck) }
+                    SecondaryHomeLink(stringResource(R.string.how_to_play)) { open(Route.Guide) }
+                    SecondaryHomeLink(stringResource(R.string.settings)) { open(Route.Settings) }
+                }
+            }
+        }
+        if (useEdgeControls) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
+                color = AltPalette.WarmOffWhite,
+                shape = RoundedCornerShape(18.dp),
             ) {
-                SecondaryHomeLink(stringResource(R.string.menu_practice)) { open(Route.CameraCheck) }
-                SecondaryHomeLink(stringResource(R.string.how_to_play)) { open(Route.Guide) }
-                SecondaryHomeLink(stringResource(R.string.settings)) { open(Route.Settings) }
+                Row(Modifier.padding(horizontal = 4.dp)) {
+                    SecondaryHomeLink(stringResource(R.string.how_to_play)) { open(Route.Guide) }
+                    SecondaryHomeLink(stringResource(R.string.settings)) { open(Route.Settings) }
+                }
+            }
+            Surface(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                color = AltPalette.WarmOffWhite,
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SecondaryHomeLink(stringResource(R.string.menu_practice)) { open(Route.CameraCheck) }
+                    AltPrimaryButton(stringResource(R.string.play_together), { open(Route.Local) },
+                        Modifier.widthIn(max = 174.dp))
+                }
             }
         }
     }
@@ -415,7 +436,7 @@ private fun HowToPlayScreen(onBack: () -> Unit, onPlay: () -> Unit) {
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wide = maxWidth >= 560.dp
-            val imageHeight = if (wide) 104.dp else 130.dp
+            val imageHeight = if (wide) 96.dp else 130.dp
             val cards: @Composable (Modifier) -> Unit = { m ->
                 GuideCard(
                     modifier = m,
@@ -524,8 +545,6 @@ private fun GuideCard(
                 body,
                 style = MaterialTheme.typography.bodySmall,
                 color = AltPalette.SoftInkMuted,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -568,16 +587,16 @@ internal fun SubScreenFrame(
                             subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = AltPalette.SoftInkMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
-            if (trailingAction != null) trailingAction()
         }
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
             content()
+        }
+        if (trailingAction != null) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { trailingAction() }
         }
     }
 }
