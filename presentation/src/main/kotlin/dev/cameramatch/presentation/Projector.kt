@@ -14,6 +14,18 @@ import kotlin.math.sin
 
 internal class Projector(context: Context) : TextureView(context), TextureView.SurfaceTextureListener,
     Choreographer.FrameCallback {
+    var active = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value && render != null) {
+                lastFrame = 0
+                clock.removeFrameCallback(this)
+                clock.postFrameCallback(this)
+            } else if (!value) {
+                clock.removeFrameCallback(this)
+            }
+        }
     var left = false
     var motion = true
     var shot: Long? = null
@@ -38,10 +50,16 @@ internal class Projector(context: Context) : TextureView(context), TextureView.S
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, w: Int, h: Int) {
         configureBuffer(texture, w, h)
         val surface = Surface(texture)
-        render = Overlay(context, surface)
-        render?.resize(bufferWidth, bufferHeight)
+        val overlay = try {
+            Overlay(context, surface)
+        } catch (t: Throwable) {
+            surface.release()
+            throw t
+        }
+        render = overlay
+        overlay.resize(bufferWidth, bufferHeight)
         lastFrame = 0
-        clock.postFrameCallback(this)
+        if (active) clock.postFrameCallback(this)
     }
     private fun configureBuffer(texture: SurfaceTexture, w: Int, h: Int) {
         // The transparent weapon occupies only one corner. Keep the HUD and
@@ -64,6 +82,7 @@ internal class Projector(context: Context) : TextureView(context), TextureView.S
     }
     override fun doFrame(time: Long) {
         val overlay = render ?: return
+        if (!active) return
         if (!isShown || windowVisibility != VISIBLE) {
             clock.postFrameCallback(this)
             return

@@ -88,8 +88,8 @@ internal fun runServer(environment: Map<String, String>) {
         TlsRoomListener(hub, tls, address, configuration.maximumPeers).use { listener ->
             val stopped = CountDownLatch(1)
             val shutdown = Thread({
-                hub.close()
                 listener.close()
+                hub.close()
                 stopped.countDown()
             }, "camera-match-shutdown")
             Runtime.getRuntime().addShutdownHook(shutdown)

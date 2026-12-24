@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.SoundPool
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -51,21 +52,21 @@ fun WeaponLayer(
             }
         }
     }
-    if (alive) {
-        AndroidView(
-            factory = { Projector(it) },
-            modifier = modifier,
-            update = { projector ->
-                projector.left = mirrored
-                projector.motion = !reducedMotion
-                projector.reloadEnd = reloadEnd
-                if (projector.shot != shot) {
-                    if (projector.shot != null) projector.fired = SystemClock.elapsedRealtime()
-                    projector.shot = shot
-                }
-            },
-        )
-    }
+    AndroidView(
+        factory = { Projector(it) },
+        modifier = modifier,
+        update = { projector ->
+            projector.visibility = if (alive) View.VISIBLE else View.INVISIBLE
+            projector.active = alive
+            projector.left = mirrored
+            projector.motion = !reducedMotion
+            projector.reloadEnd = reloadEnd
+            if (projector.shot != shot) {
+                if (projector.shot != null) projector.fired = SystemClock.elapsedRealtime()
+                projector.shot = shot
+            }
+        },
+    )
 }
 
 internal enum class Cue { FIRE, HIT, DAMAGE, RELOAD }

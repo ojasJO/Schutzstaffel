@@ -20,7 +20,14 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
-      - run: bash gradlew -PserverOnly=true test
+      - run: bash gradlew -PserverOnly=true test :dedicated:installDist
+      - name: Verify dedicated runtime classpath is clean
+        run: |
+          deps="$(bash gradlew -PserverOnly=true :dedicated:dependencies --configuration runtimeClasspath --quiet)"
+          if printf '%s\n' "$deps" | grep -iE 'android|litert|tflite|models'; then
+            echo "Forbidden artifact found on :dedicated runtimeClasspath"
+            exit 1
+          fi
 
   android:
     runs-on: ubuntu-latest
