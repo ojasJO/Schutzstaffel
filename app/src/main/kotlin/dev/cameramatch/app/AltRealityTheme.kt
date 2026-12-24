@@ -105,31 +105,7 @@ internal val AltRealityDarkColors = darkColorScheme(
 )
 
 @OptIn(ExperimentalTextApi::class)
-internal val DisplaySerifFamily = FontFamily(
-    Font(
-        resId = R.font.cormorant_garamond,
-        weight = FontWeight.Normal,
-        variationSettings = FontVariation.Settings(FontVariation.weight(400)),
-    ),
-    Font(
-        resId = R.font.cormorant_garamond,
-        weight = FontWeight.Medium,
-        variationSettings = FontVariation.Settings(FontVariation.weight(500)),
-    ),
-    Font(
-        resId = R.font.cormorant_garamond,
-        weight = FontWeight.SemiBold,
-        variationSettings = FontVariation.Settings(FontVariation.weight(600)),
-    ),
-    Font(
-        resId = R.font.cormorant_garamond,
-        weight = FontWeight.Bold,
-        variationSettings = FontVariation.Settings(FontVariation.weight(700)),
-    ),
-)
-
-@OptIn(ExperimentalTextApi::class)
-internal val BodySansFamily = FontFamily(
+private val MenuSansFamily = FontFamily(
     Font(
         resId = R.font.dm_sans,
         weight = FontWeight.Normal,
@@ -154,77 +130,77 @@ internal val BodySansFamily = FontFamily(
 
 internal val AltRealityTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = DisplaySerifFamily,
-        fontWeight = FontWeight.Medium,
+        fontFamily = MenuSansFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 54.sp,
         lineHeight = 56.sp,
         letterSpacing = (-0.5).sp,
     ),
     displayMedium = TextStyle(
-        fontFamily = DisplaySerifFamily,
-        fontWeight = FontWeight.Medium,
+        fontFamily = MenuSansFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 42.sp,
         lineHeight = 46.sp,
         letterSpacing = (-0.4).sp,
     ),
     headlineLarge = TextStyle(
-        fontFamily = DisplaySerifFamily,
-        fontWeight = FontWeight.Medium,
+        fontFamily = MenuSansFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 34.sp,
         lineHeight = 38.sp,
         letterSpacing = (-0.2).sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = DisplaySerifFamily,
-        fontWeight = FontWeight.Medium,
+        fontFamily = MenuSansFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
         lineHeight = 32.sp,
     ),
     headlineSmall = TextStyle(
-        fontFamily = DisplaySerifFamily,
+        fontFamily = MenuSansFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 24.sp,
         lineHeight = 28.sp,
     ),
     titleLarge = TextStyle(
-        fontFamily = DisplaySerifFamily,
+        fontFamily = MenuSansFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 21.sp,
         lineHeight = 26.sp,
     ),
     titleMedium = TextStyle(
-        fontFamily = BodySansFamily,
+        fontFamily = MenuSansFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
         lineHeight = 22.sp,
     ),
     bodyLarge = TextStyle(
-        fontFamily = BodySansFamily,
+        fontFamily = MenuSansFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
         lineHeight = 23.sp,
     ),
     bodyMedium = TextStyle(
-        fontFamily = BodySansFamily,
+        fontFamily = MenuSansFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp,
     ),
     bodySmall = TextStyle(
-        fontFamily = BodySansFamily,
+        fontFamily = MenuSansFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 17.sp,
     ),
     labelLarge = TextStyle(
-        fontFamily = BodySansFamily,
+        fontFamily = MenuSansFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.2.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = BodySansFamily,
+        fontFamily = MenuSansFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
