@@ -160,10 +160,6 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     }
 
     fun joinLan(invite: LanInvitation) {
-        if (invite.expiresAtEpochSeconds <= System.currentTimeMillis() / 1000) {
-            status = "That invitation has expired. Ask the host for a new one."
-            return
-        }
         connect(
             Remote(invite.host, invite.port, invite),
             envelope().setJoin(Join.newBuilder().setRoomId(invite.roomId).setInvitation(ByteString.copyFromUtf8(invite.token))).build(),
@@ -240,6 +236,12 @@ internal class MatchController(private val context: Context) : AutoCloseable {
             ServerEnvelope.BodyCase.WELCOME -> {
                 resetSequenceOnSnapshot = true
                 bestRttMs = Long.MAX_VALUE
+                snapshot = null
+                endReport = null
+                aborted = null
+                damageEvent = null
+                hitEventId = 0L
+                admission = null
                 groupGallery.clear()
                 groupCalibration = null
                 dropDelayedShots()
@@ -290,6 +292,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
                 if (!ack.accepted || (snapshot?.revision ?: 0) >= ack.revision) pending = pending - ack.sequence
                 else if (ack.sequence in pending) acknowledged = acknowledged + (ack.sequence to ack.revision)
                 if (ack.reason == RejectionReason.REJECTION_REASON_OUT_OF_ORDER) {
+                    resetSequenceOnSnapshot = true
                     link?.send(envelope().setRequestSnapshot(RequestSnapshot.getDefaultInstance()).build())
                 } else if (!ack.accepted && ack.reason != RejectionReason.REJECTION_REASON_UNSPECIFIED) {
                     status = rejectionMessage(ack.reason)
@@ -306,7 +309,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
                 val pong = message.pong
                 val arrival = SystemClock.elapsedRealtime()
                 val rtt = (arrival - pong.localSentAtMs - (pong.serverSentAtMs - pong.serverReceivedAtMs)).coerceAtLeast(0)
-                if (rtt <= bestRttMs * 1.5 || bestRttMs == Long.MAX_VALUE) {
+                if (bestRttMs == Long.MAX_VALUE || rtt <= maxOf(bestRttMs * 1.5, 5.0)) {
                     val estimate = ((pong.serverReceivedAtMs - pong.localSentAtMs) + (pong.serverSentAtMs - arrival)) / 2
                     offsetMs = if (bestRttMs == Long.MAX_VALUE) estimate else (offsetMs * 3 + estimate) / 4
                     bestRttMs = minOf(bestRttMs, rtt)
@@ -409,11 +412,12 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         val state = snapshot ?: return
         val sentRecently = pending.values.maxOrNull()?.let { SystemClock.elapsedRealtime() - it < 190 } == true
         if (sentRecently || !canFire(state, own)) return
-        val seq = ++nextSequence
+        val seq = nextSequence + 1
         val shot = Shot.newBuilder().setMatchId(state.matchId).setSequence(seq).setShooterLifeId(own.lifeId)
             .setLocalShotTimeMs(SystemClock.elapsedRealtime())
         if (target != null) shot.setTargetSlot(target.slot).setTargetLifeId(target.lifeId)
         if (link?.send(envelope().setShot(shot).build()) == true) {
+            nextSequence = seq
             pending = pending + (seq to SystemClock.elapsedRealtime())
             attemptedShot++
         }
@@ -441,12 +445,13 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         if (state != null && own != null && connected && judged.shot.matchId == state.matchId &&
             judged.shot.shooterLifeId == own.lifeId
         ) {
-            val seq = ++nextSequence
+            val seq = nextSequence + 1
             val shot = judged.shot.toBuilder().setSequence(seq)
             if (assessShot(judged.frame, judged.generation) != ReticleResult.VISIBLE_PERSON) {
                 shot.clearTargetSlot().clearTargetLifeId()
             }
             if (link?.send(envelope().setShot(shot).build()) == true) {
+                nextSequence = seq
                 pending = pending + (seq to SystemClock.elapsedRealtime())
             }
         }
@@ -471,14 +476,22 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         val own = player ?: return
         val state = snapshot ?: return
         if (connected && state.phase == RoomPhase.ROOM_PHASE_ACTIVE && own.health > 0) {
-            link?.send(envelope().setReload(Reload.newBuilder().setMatchId(state.matchId)
-                .setSequence(++nextSequence).setShooterLifeId(own.lifeId)).build())
+            val seq = nextSequence + 1
+            if (link?.send(envelope().setReload(Reload.newBuilder().setMatchId(state.matchId)
+                .setSequence(seq).setShooterLifeId(own.lifeId)).build()) == true
+            ) {
+                nextSequence = seq
+            }
         }
     }
 
     private fun control(build: ClientEnvelope.Builder.(Snapshot) -> ClientEnvelope.Builder) {
         val state = snapshot ?: return
-        if (connected) link?.send(envelope().setControlSequence(++nextSequence).setControlMatchId(state.matchId).build(state).build())
+        if (!connected) return
+        val seq = nextSequence + 1
+        if (link?.send(envelope().setControlSequence(seq).setControlMatchId(state.matchId).build(state).build()) == true) {
+            nextSequence = seq
+        }
     }
 
     fun authorityTime(now: Long = SystemClock.elapsedRealtime()): Long =

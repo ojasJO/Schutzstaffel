@@ -75,6 +75,13 @@ import kotlinx.coroutines.launch
 
 private data class MatchAnalysis(val generation: Long, val ageNanos: Long)
 
+private val CameraPhases = setOf(
+    RoomPhase.ROOM_PHASE_LOBBY,
+    RoomPhase.ROOM_PHASE_CALIBRATION,
+    RoomPhase.ROOM_PHASE_COUNTDOWN,
+    RoomPhase.ROOM_PHASE_ACTIVE,
+)
+
 @Composable
 internal fun MatchScreen(
     activity: ComponentActivity,
@@ -103,8 +110,7 @@ internal fun MatchScreen(
     val own = client.player
     val phase = state?.phase
     val round = phase == RoomPhase.ROOM_PHASE_ACTIVE || phase == RoomPhase.ROOM_PHASE_COUNTDOWN
-    val showCamera = foreground && permission == CameraPermission.Granted &&
-        phase in setOf(RoomPhase.ROOM_PHASE_LOBBY, RoomPhase.ROOM_PHASE_CALIBRATION, RoomPhase.ROOM_PHASE_COUNTDOWN, RoomPhase.ROOM_PHASE_ACTIVE)
+    val showCamera = foreground && permission == CameraPermission.Granted && phase in CameraPhases
 
     DisposableEffect(activity, client) {
         val lifecycle = LifecycleEventObserver { _, event ->
@@ -594,9 +600,13 @@ internal fun MatchScreen(
                                                         MatchMode.MATCH_MODE_FREE_FOR_ALL -> client.qualifiedGroups.any {
                                                             it.mode == MatchMode.MATCH_MODE_FREE_FOR_ALL && it.playerCount == state.playersCount
                                                         }
-                                                        MatchMode.MATCH_MODE_TEAMS -> client.qualifiedGroups.any {
-                                                            it.mode == MatchMode.MATCH_MODE_TEAMS && it.playerCount == state.playersCount
-                                                        } && state.playersList.count { it.team == 1 } == state.playersCount / 2
+                                                        MatchMode.MATCH_MODE_TEAMS -> {
+                                                            val active = state.playersList.filter { !it.departed }
+                                                            client.qualifiedGroups.any {
+                                                                it.mode == MatchMode.MATCH_MODE_TEAMS && it.playerCount == active.size
+                                                            } && active.count { it.team == 1 } == active.size / 2 &&
+                                                                active.count { it.team == 2 } == active.size / 2
+                                                        }
                                                         else -> false
                                                     }
                                                     if (owner) OutlinedButton(
@@ -621,11 +631,20 @@ internal fun MatchScreen(
                                                     color = inkMuted,
                                                 )
                                             }
-                                            val winners = client.endReport?.winningSlotsList.orEmpty()
-                                            if (winners.size == 1) {
-                                                Text("Player ${winners.first()} wins", style = MaterialTheme.typography.titleLarge, color = ink)
-                                            } else if (winners.size > 1) {
-                                                Text("Draw", style = MaterialTheme.typography.titleLarge, color = ink)
+                                            if (state.rules.mode == MatchMode.MATCH_MODE_TEAMS) {
+                                                val winningTeams = client.endReport?.winningTeamsList.orEmpty()
+                                                if (winningTeams.size == 1) {
+                                                    Text("Team ${winningTeams.first()} wins", style = MaterialTheme.typography.titleLarge, color = ink)
+                                                } else if (winningTeams.size > 1) {
+                                                    Text("Draw", style = MaterialTheme.typography.titleLarge, color = ink)
+                                                }
+                                            } else {
+                                                val winners = client.endReport?.winningSlotsList.orEmpty()
+                                                if (winners.size == 1) {
+                                                    Text("Player ${winners.first()} wins", style = MaterialTheme.typography.titleLarge, color = ink)
+                                                } else if (winners.size > 1) {
+                                                    Text("Draw", style = MaterialTheme.typography.titleLarge, color = ink)
+                                                }
                                             }
                                             for (entry in state.playersList.sortedByDescending { it.eliminations }) {
                                                 val accuracy = if (entry.acceptedShots == 0) 0 else entry.confirmedHits * 100 / entry.acceptedShots
@@ -1219,8 +1238,14 @@ private fun MatchCamera(
         val gyro = sensors?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
         val motion = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
-                if (event.values.take(3).sumOf { (it * it).toDouble() } > 6.25) {
-                    frames.markRapidMotion(SystemClock.elapsedRealtimeNanos())
+                val values = event.values
+                if (values.size >= 3) {
+                    val x = values[0]
+                    val y = values[1]
+                    val z = values[2]
+                    if (x * x + y * y + z * z > 6.25f) {
+                        frames.markRapidMotion(SystemClock.elapsedRealtimeNanos())
+                    }
                 }
             }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -1416,7 +1441,7 @@ private fun RoundHud(
                             .clip(RoundedCornerShape(999.dp))
                             .background(AltPalette.WarmOffWhite.copy(alpha = 0.22f))
                     ) {
-                        val fraction = (ammo / 12f).coerceIn(0f, 1f)
+                        val fraction = (ammo / 25f).coerceIn(0f, 1f)
                         if (!reloading) {
                             Box(
                                 Modifier
