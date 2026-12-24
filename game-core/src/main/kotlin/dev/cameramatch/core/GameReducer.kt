@@ -18,24 +18,26 @@ object GameReducer {
 
     fun nextDeadline(state: RoomState): Long? {
         if (state.phase == Phase.CLOSED || state.phase == Phase.ABORTED) return null
-        val deadlines = mutableListOf<Long>()
-        state.hostSuspendedUntil?.let(deadlines::add)
-        state.players.values.mapNotNullTo(deadlines) { it.reservedUntil }
+        var earliest = Long.MAX_VALUE
+        state.hostSuspendedUntil?.let { if (it < earliest) earliest = it }
+        for (player in state.players.values) {
+            player.reservedUntil?.let { if (it < earliest) earliest = it }
+        }
         if (state.pausedAt == null) {
             when (state.phase) {
-                Phase.COUNTDOWN -> state.startAt?.let(deadlines::add)
+                Phase.COUNTDOWN -> state.startAt?.let { if (it < earliest) earliest = it }
                 Phase.ACTIVE -> {
-                    state.endsAt?.let(deadlines::add)
+                    state.endsAt?.let { if (it < earliest) earliest = it }
                     for (player in state.players.values) {
-                        player.reloadUntil?.let(deadlines::add)
-                        player.respawnAt?.let(deadlines::add)
-                        player.protectedUntil?.let(deadlines::add)
+                        player.reloadUntil?.let { if (it < earliest) earliest = it }
+                        player.respawnAt?.let { if (it < earliest) earliest = it }
+                        player.protectedUntil?.let { if (it < earliest) earliest = it }
                     }
                 }
                 else -> Unit
             }
         }
-        return deadlines.minOrNull()
+        return if (earliest == Long.MAX_VALUE) null else earliest
     }
 
     private class Transaction(private val initial: RoomState) {
@@ -64,6 +66,11 @@ object GameReducer {
                 val due = nextDeadline(state)?.takeIf { it <= now } ?: return
                 if (state.phase == Phase.ACTIVE && state.pausedAt == null && state.endsAt == due) {
                     end(EndReason.TIME_LIMIT, due)
+                    state.ownerSlot?.let { owner ->
+                        state.players[owner]?.takeIf { it.reservedUntil != null && it.reservedUntil <= due }?.let { player ->
+                            update(player.copy(reservedUntil = null))
+                        }
+                    }
                 }
                 if (state.hostSuspendedUntil == due) abort(EndReason.HOST_LOST, due)
                 val expired = state.players.values.filter { it.reservedUntil == due }.sortedBy { it.slot }
@@ -130,7 +137,7 @@ object GameReducer {
                 (rules.mode != Mode.TEAM || command.teams.keys != state.players.keys ||
                     command.teams.values.any { it !in 1..2 })) return reject(Reason.INVALID_TEAMS)
             val players = state.players.values.sortedBy { it.slot }.mapIndexed { index, member ->
-                val team = if (rules.mode == Mode.TEAM) command.teams[member.slot] ?: (index % 2 + 1) else null
+                val team = if (rules.mode == Mode.TEAM) command.teams[member.slot] ?: member.team ?: (index % 2 + 1) else null
                 member.slot to member.copy(team = team)
             }.toMap()
             if (rules == state.rules && players == state.players) return accept()

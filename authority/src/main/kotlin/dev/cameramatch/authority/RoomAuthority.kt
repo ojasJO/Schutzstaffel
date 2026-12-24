@@ -128,7 +128,7 @@ class RoomAuthority(
         acknowledgement
     }
 
-    fun disconnect(handle: SessionHandle): CompletableFuture<Boolean> = submit { at ->
+    fun disconnect(handle: SessionHandle): CompletableFuture<Boolean> = submit(reserved = true) { at ->
         val session = sessions[handle.slot]
         if (session?.handle !== handle) return@submit false
         session.handle = null
@@ -136,7 +136,7 @@ class RoomAuthority(
         true
     }
 
-    fun leave(handle: SessionHandle): CompletableFuture<Boolean> = submit { at ->
+    fun leave(handle: SessionHandle): CompletableFuture<Boolean> = submit(reserved = true) { at ->
         if (sessions[handle.slot]?.handle !== handle) return@submit false
         sessions.remove(handle.slot)
         reduce(RoomInput.Leave(handle.slot), at)
@@ -147,10 +147,10 @@ class RoomAuthority(
         resumeWithResult(reconnectToken).thenApply { result -> (result as? ResumeResult.Accepted)?.welcome }
 
     fun resumeWithResult(reconnectToken: String): CompletableFuture<ResumeResult> = submit { at ->
-        reduce(RoomInput.Tick, at)
         if (reconnectToken.length != 43) return@submit ResumeResult.Rejected(ResumeFailure.INVALID_TOKEN)
         val session = sessions.values.singleOrNull { secureEquals(it.token, reconnectToken) }
             ?: return@submit ResumeResult.Rejected(ResumeFailure.INVALID_TOKEN)
+        reduce(RoomInput.Tick, at)
         if (state.phase == Phase.CLOSED || state.phase == Phase.ABORTED) {
             return@submit ResumeResult.Rejected(ResumeFailure.WRONG_PHASE)
         }
@@ -185,10 +185,11 @@ class RoomAuthority(
     fun resumeHost(): CompletableFuture<Unit> = submit { reduce(RoomInput.HostResumed, it); Unit }
     fun tick(): CompletableFuture<RoomState> = submit { reduce(RoomInput.Tick, it); state }
 
-    private fun <T> submit(action: (Long) -> T): CompletableFuture<T> {
+    private fun <T> submit(reserved: Boolean = false, action: (Long) -> T): CompletableFuture<T> {
         val future = CompletableFuture<T>()
         synchronized(monitor) {
-            if (!accepting || mailbox.size >= capacity) {
+            val limit = if (reserved) capacity + 16 else capacity
+            if (!accepting || mailbox.size >= limit) {
                 future.completeExceptionally(RejectedExecutionException("Room is closed or busy"))
                 return future
             }

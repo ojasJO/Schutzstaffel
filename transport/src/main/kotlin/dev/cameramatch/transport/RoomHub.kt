@@ -88,9 +88,10 @@ class RoomHub(
                 publishedPhase = update.state.phase
                 phaseSince = clock.nowMs()
             }
+            val wireEvents = update.events.mapNotNull { it.wire(update.state) }
             for (peer in peers.values) {
                 if (peer.welcomed) {
-                    update.events.forEach { event -> event.wire(update.state)?.let(peer::emit) }
+                    wireEvents.forEach(peer::emit)
                     peer.snapshot(update.state)
                 }
             }
@@ -112,6 +113,7 @@ class RoomHub(
         private val end: () -> Unit,
     ) : AutoCloseable {
         private val done = AtomicBoolean()
+        private val lifecycleLock = Any()
         @Volatile internal var roomId: String? = null
             private set
         @Volatile private var session: SessionHandle? = null
@@ -119,6 +121,8 @@ class RoomHub(
             private set
         @Volatile private var lastProcessed = 0L
         @Volatile private var processedMatch = 0L
+        @Volatile private var lastSnapshotRevision = -1L
+        @Volatile private var lastSnapshotMatchId = -1L
         @Volatile private var hello = false
         private var admissionWindow = 0L
         private var admissionAttempts = 0
@@ -225,6 +229,20 @@ class RoomHub(
             emit(reply.wire(room.authority.snapshot, handle.slot))
         }
 
+        internal fun attachIfOpen(
+            roomId: String,
+            locator: String?,
+            peers: ConcurrentHashMap<Int, Peer>,
+            welcome: SessionWelcome,
+            last: Long,
+        ): Pair<Boolean, Peer?> =
+            synchronized(lifecycleLock) {
+                if (done.get()) return false to null
+                val previous = peers.put(welcome.session.slot, this)
+                attach(roomId, locator, welcome, last)
+                true to previous
+            }
+
         internal fun attach(roomId: String, locator: String?, welcome: SessionWelcome, last: Long) {
             session = welcome.session
             this.roomId = roomId
@@ -242,7 +260,14 @@ class RoomHub(
         }
 
         internal fun snapshot(state: RoomState) {
+            lastSnapshotRevision = state.revision
+            lastSnapshotMatchId = state.matchId
             emit(state.wireSnapshot(if (processedMatch == state.matchId) lastProcessed else 0))
+        }
+
+        internal fun snapshotIfChanged(state: RoomState) {
+            if (lastSnapshotRevision == state.revision && lastSnapshotMatchId == state.matchId) return
+            snapshot(state)
         }
 
         internal fun emit(message: ServerEnvelope) {
@@ -254,10 +279,14 @@ class RoomHub(
         }
 
         override fun close() {
-            if (!done.compareAndSet(false, true)) return
+            val handle: SessionHandle?
+            val room: ManagedRoom?
+            synchronized(lifecycleLock) {
+                if (!done.compareAndSet(false, true)) return
+                handle = session
+                room = roomId?.let(rooms::get)
+            }
             pending.entries.removeIf { it.value.peer === this }
-            val handle = session
-            val room = roomId?.let(rooms::get)
             if (room != null && handle != null && room.peers.remove(handle.slot, this)) room.authority.disconnect(handle)
             end()
         }
@@ -363,12 +392,11 @@ class RoomHub(
                 }
             },
         )
-        if (peer.isClosed) {
+        val (attached, _) = peer.attachIfOpen(room.id, room.locator, room.peers, welcome, 0)
+        if (!attached) {
             room.authority.disconnect(welcome.session)
             return
         }
-        room.peers[welcome.session.slot] = peer
-        peer.attach(room.id, room.locator, welcome, 0)
     }
 
     private fun resume(peer: Peer, request: Resume) {
@@ -389,12 +417,11 @@ class RoomHub(
             }
         }
         val welcome = accepted.welcome
-        if (peer.isClosed) {
+        val (attached, previous) = peer.attachIfOpen(room.id, room.locator, room.peers, welcome, accepted.lastProcessedSequence)
+        if (!attached) {
             room.authority.disconnect(welcome.session)
             return
         }
-        val previous = room.peers.put(welcome.session.slot, peer)
-        peer.attach(room.id, room.locator, welcome, accepted.lastProcessedSequence)
         previous?.close()
     }
 
@@ -433,7 +460,7 @@ class RoomHub(
                 phase == Phase.LOBBY && now - room.lastActivity >= idleRoomMs ||
                 phase == Phase.RESULTS && now - room.phaseSince >= resultsRoomMs
             if (expired && rooms.remove(id, room)) closeRoom(room)
-            else room.peers.values.forEach { peer -> runCatching { if (peer.welcomed) peer.snapshot(room.authority.snapshot) } }
+            else room.peers.values.forEach { peer -> runCatching { if (peer.welcomed) peer.snapshotIfChanged(room.authority.snapshot) } }
         }
     }
 

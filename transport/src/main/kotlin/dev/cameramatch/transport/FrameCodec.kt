@@ -31,11 +31,12 @@ object FrameCodec {
     fun write(output: OutputStream, payload: ByteArray) {
         val length = payload.size
         require(length in 1..MAX_PAYLOAD_BYTES) { "Invalid frame length: $length" }
-        val header = ByteArray(HEADER_BYTES) { index ->
-            (length ushr ((HEADER_BYTES - 1 - index) * Byte.SIZE_BITS)).toByte()
+        val frame = ByteArray(HEADER_BYTES + length)
+        for (index in 0 until HEADER_BYTES) {
+            frame[index] = (length ushr ((HEADER_BYTES - 1 - index) * Byte.SIZE_BITS)).toByte()
         }
-        output.write(header)
-        output.write(payload)
+        payload.copyInto(frame, destinationOffset = HEADER_BYTES)
+        output.write(frame)
     }
 
     private fun readExactly(input: InputStream, bytes: ByteArray, offset: Int, part: String) {

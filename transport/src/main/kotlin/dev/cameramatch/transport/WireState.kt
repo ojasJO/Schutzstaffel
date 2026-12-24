@@ -142,7 +142,7 @@ internal fun GameEvent.wire(state: RoomState): ServerEnvelope? {
         EventKind.MATCH_START -> builder.setMatchStart(MatchStart.newBuilder().setMatchId(match)
             .setStartsAtMs(state.startAt ?: 0).setEndsAtMs(state.endsAt ?: 0).setRules(state.rules.wire()))
         EventKind.MATCH_END -> builder.setMatchEnd(MatchEnd.newBuilder().setMatchId(match)
-            .setFinalRevision(state.revision).setReason(end).addAllStandings(state.players.values.map { it.wire() })
+            .setFinalRevision(state.revision).setReason(end).addAllStandings(state.players.toSortedMap().values.map { it.wire() })
             .addAllTeamScores(state.wireScores()).also { b ->
                 if (state.rules.mode == Mode.TEAM) b.addAllWinningTeams(state.leaders)
                 else b.addAllWinningSlots(state.leaders)

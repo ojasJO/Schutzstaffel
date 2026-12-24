@@ -371,6 +371,7 @@ class LanDiscovery internal constructor(
             }
             return object : DiscoveryHandle {
                 override fun stop() {
+                    found.clear()
                     manager.stopServiceDiscovery(listener)
                 }
 

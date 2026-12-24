@@ -145,7 +145,7 @@ class TlsRoomListener(
                 try {
                     val socket = server.accept() as SSLSocket
                     if (closed.get() || !permits.tryAcquire()) {
-                        socket.close()
+                        runCatching { socket.close() }
                         continue
                     }
                     sockets.add(socket)
@@ -154,7 +154,7 @@ class TlsRoomListener(
                     } catch (_: RejectedExecutionException) {
                         sockets.remove(socket)
                         permits.release()
-                        socket.close()
+                        runCatching { socket.close() }
                     }
                 } catch (_: java.io.IOException) {
                     if (!closed.get()) close()
