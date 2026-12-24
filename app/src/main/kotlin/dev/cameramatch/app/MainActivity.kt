@@ -278,14 +278,19 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
                 .widthIn(max = if (useEdgeControls) minOf(450.dp, maxWidth - 300.dp) else 460.dp)
                 .fillMaxWidth()
                 .then(if (useEdgeControls) Modifier else Modifier.verticalScroll(rememberScrollState()))
-                .padding(horizontal = if (wide) 28.dp else 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 10.dp),
+                .padding(
+                    start = if (wide) 32.dp else 20.dp,
+                    end = if (wide) 28.dp else 20.dp,
+                    top = if (useEdgeControls) 16.dp else 16.dp,
+                    bottom = if (useEdgeControls) 78.dp else 16.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (useEdgeControls) 20.dp else 12.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 Text(
                     stringResource(R.string.app_name),
                     style = if (wide) {
-                        MaterialTheme.typography.displayMedium.copy(fontSize = 38.sp, lineHeight = 40.sp)
+                        MaterialTheme.typography.displayMedium.copy(fontSize = 40.sp, lineHeight = 38.sp)
                     } else {
                         MaterialTheme.typography.headlineLarge
                     },
@@ -296,10 +301,11 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
                     stringResource(R.string.game_tagline),
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, lineHeight = 18.sp),
                     color = AltPalette.SoftInkMuted,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 HomeStepRow(icon = { RoomStepIcon(size = 15.dp) }, text = stringResource(R.string.step_gather))
                 HomeStepRow(icon = { AimStepIcon(size = 15.dp) }, text = stringResource(R.string.step_aim))
                 HomeStepRow(icon = { SightStepIcon(size = 15.dp) }, text = stringResource(R.string.step_hit))
@@ -315,25 +321,27 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
             }
         }
         if (useEdgeControls) {
-            Surface(
-                modifier = Modifier.align(Alignment.BottomStart).padding(start = 28.dp, bottom = 16.dp),
-                color = AltPalette.WarmOffWhite,
-                shape = RoundedCornerShape(18.dp),
+            Row(
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = 32.dp, bottom = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
-                    SecondaryHomeLink(stringResource(R.string.how_to_play)) { open(Route.Guide) }
-                    SecondaryHomeLink(stringResource(R.string.settings)) { open(Route.Settings) }
-                }
+                LeanHomeButton(stringResource(R.string.how_to_play)) { open(Route.Guide) }
+                LeanHomeButton(stringResource(R.string.settings)) { open(Route.Settings) }
             }
             Surface(
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                color = AltPalette.WarmOffWhite,
-                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 22.dp, bottom = 14.dp),
+                color = AltPalette.WarmOffWhite.copy(alpha = 0.88f),
+                shape = RoundedCornerShape(22.dp),
             ) {
-                Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     SecondaryHomeLink(stringResource(R.string.menu_practice)) { open(Route.CameraCheck) }
                     AltPrimaryButton(stringResource(R.string.play_together), { open(Route.Local) },
-                        Modifier.widthIn(max = 174.dp))
+                        Modifier.widthIn(max = 176.dp))
                 }
             }
         }
@@ -358,6 +366,29 @@ private fun HomeStepRow(icon: @Composable () -> Unit, text: String) {
             text = text,
             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 18.sp),
             color = AltPalette.SoftBlack,
+        )
+    }
+}
+
+@Composable
+private fun LeanHomeButton(text: String, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, AltPalette.WarmBorder),
+        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+            containerColor = AltPalette.WarmCard.copy(alpha = 0.85f),
+            contentColor = AltPalette.SoftInkMuted,
+        ),
+        modifier = Modifier.heightIn(min = 36.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

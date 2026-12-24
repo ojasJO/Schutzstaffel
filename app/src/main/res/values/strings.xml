@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ALT REALITY</string>
-    <string name="game_tagline">Your room is the map. Your phone is the weapon.</string>
-    <string name="step_gather">Gather in one room.</string>
-    <string name="step_aim">Aim with your camera.</string>
-    <string name="step_hit">Hit what you can see.</string>
+    <string name="game_tagline">Touch Grass Without Going AFK</string>
+    <string name="step_gather">Gather in one room</string>
+    <string name="step_aim">Aim with your camera</string>
+    <string name="step_hit">Hit what you can see</string>
     <string name="play_together">Play together</string>
     <string name="menu_practice">Practice</string>
     <string name="how_to_play">How to play</string>
@@ -27,4 +27,5 @@
     <string name="camera_retry">Try again</string>
     <string name="camera_unavailable">This phone does not report a rear camera, so live matches cannot run here.</string>
     <string name="camera_preview_unavailable">Camera preview is unavailable in this build.</string>
+    <string name="calibration_frames_too_old">Camera results are too slow to start the round. The latest result took %1$d ms. This match needs %2$d ms or less.</string>
 </resources>
