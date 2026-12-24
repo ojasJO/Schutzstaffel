@@ -170,6 +170,6 @@ internal object YolactDecoder {
                 mask[y * maskWidth + x] = logit > 0f
             }
         }
-        return PersonMask(maskWidth, maskHeight, mask, detection.score)
+        return PersonMask.wrap(maskWidth, maskHeight, mask, detection.score)
     }
 }

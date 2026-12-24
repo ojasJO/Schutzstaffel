@@ -133,7 +133,7 @@ class CameraSession @MainThread constructor(
 
     override fun onViewDetachedFromWindow(view: View) {
         preview.removeOnLayoutChangeListener(layoutListener)
-        preview.viewTreeObserver.removeOnPreDrawListener(updatePreview)
+        if (preview.viewTreeObserver.isAlive) preview.viewTreeObserver.removeOnPreDrawListener(updatePreview)
         unbind()
         if (!failed) updateStatus(CameraStatus.Starting)
     }

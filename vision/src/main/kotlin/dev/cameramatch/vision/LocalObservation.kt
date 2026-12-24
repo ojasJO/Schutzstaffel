@@ -40,17 +40,29 @@ data class PixelTransform(
     }
 }
 
-class PersonMask(
+class PersonMask private constructor(
     val width: Int,
     val height: Int,
-    cells: BooleanArray,
+    private val pixels: BooleanArray,
     val confidence: Float,
+    @Suppress("UNUSED_PARAMETER") owned: Boolean,
 ) {
+    constructor(width: Int, height: Int, cells: BooleanArray, confidence: Float) : this(
+        width = width,
+        height = height,
+        pixels = cells.copyOf(),
+        confidence = confidence,
+        owned = true,
+    )
+
     init {
-        require(width > 0 && height > 0 && cells.size.toLong() == width.toLong() * height)
+        require(width > 0 && height > 0 && pixels.size.toLong() == width.toLong() * height)
     }
 
-    private val pixels = cells.copyOf()
+    internal companion object {
+        fun wrap(width: Int, height: Int, cells: BooleanArray, confidence: Float): PersonMask =
+            PersonMask(width, height, cells, confidence, owned = true)
+    }
 
     fun contains(x: Int, y: Int): Boolean =
         x in 0 until width && y in 0 until height && pixels[y * width + x]
@@ -99,8 +111,10 @@ class LocalObservation(
     internal fun isFreshAt(nowNanos: Long, maxAgeNanos: Long): Boolean = hasValidTimes() &&
         nowNanos >= completedAtNanos && nowNanos - sceneTimeNanos <= maxAgeNanos
 
-    internal fun inPreview(at: Point): Boolean = at.x in 0.0..<previewWidth.toDouble() &&
-        at.y in 0.0..<previewHeight.toDouble()
+    internal fun inPreview(x: Double, y: Double): Boolean = x in 0.0..<previewWidth.toDouble() &&
+        y in 0.0..<previewHeight.toDouble()
+
+    internal fun inPreview(at: Point): Boolean = inPreview(at.x, at.y)
 }
 
 enum class ReticleResult { VISIBLE_PERSON, NO_TARGET, AMBIGUOUS, STALE }
@@ -279,7 +293,11 @@ private fun maskSupportsReticle(
     transform: PixelTransform,
     at: Point,
 ): Boolean {
-    if (!mask.contains(transform.map(at))) return false
+    val centerX = transform.xx * at.x + transform.xy * at.y + transform.offsetX
+    val centerY = transform.yx * at.x + transform.yy * at.y + transform.offsetY
+    if (!centerX.isFinite() || !centerY.isFinite() ||
+        !mask.contains(floor(centerX).toInt(), floor(centerY).toInt())
+    ) return false
     val radius = minOf(observation.previewWidth, observation.previewHeight) * 0.005
     val radiusInMask = radius * maxOf(
         hypot(transform.xx, transform.yx), hypot(transform.xy, transform.yy),
@@ -290,8 +308,15 @@ private fun maskSupportsReticle(
     for (y in -samples..samples) for (x in -samples..samples) {
         if (x * x + y * y > samples * samples) continue
         total++
-        val point = Point(at.x + x * radius / samples, at.y + y * radius / samples)
-        if (observation.inPreview(point) && mask.contains(transform.map(point))) inside++
+        val px = at.x + x * radius / samples
+        val py = at.y + y * radius / samples
+        if (observation.inPreview(px, py)) {
+            val mx = transform.xx * px + transform.xy * py + transform.offsetX
+            val my = transform.yx * px + transform.yy * py + transform.offsetY
+            if (mx.isFinite() && my.isFinite() &&
+                mask.contains(floor(mx).toInt(), floor(my).toInt())
+            ) inside++
+        }
     }
     return inside * 100 >= total * 60
 }

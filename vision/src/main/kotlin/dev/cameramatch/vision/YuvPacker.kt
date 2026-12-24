@@ -38,21 +38,25 @@ internal class YuvPacker(private val width: Int, private val lookup: ByteArray, 
             rebuild(layout)
             lastLayout = layout
         }
-        val planes = arrayOf(y.bytes, u.bytes, v.bytes)
-        require(planes.indices.all { maximum[it] < planes[it].limit() }) { "Incomplete YUV camera planes" }
+        require(
+            maximum[0] < y.bytes.limit() &&
+                maximum[1] < u.bytes.limit() &&
+                maximum[2] < v.bytes.limit(),
+        ) { "Incomplete YUV camera planes" }
         require(output.capacity() == packed.size) { "Unexpected model input size" }
         output.clear()
-        if (useNative && output.isDirect && planes.all { it.isDirect }) {
+        if (useNative && output.isDirect &&
+            isFullDirectBuffer(y.bytes) &&
+            isFullDirectBuffer(u.bytes) &&
+            isFullDirectBuffer(v.bytes)
+        ) {
             val map = nativeIndexes ?: ByteBuffer.allocateDirect(count * Int.SIZE_BYTES).order(ByteOrder.nativeOrder())
                 .also { it.asIntBuffer().put(indexes, 0, count); nativeIndexes = it }
             if (NativeYuv.pack(map, count / 4, y.bytes, u.bytes, v.bytes, nativeLookup, lookup[114], output)) return true
         }
-        for (i in planes.indices) {
-            val bytes = planes[i].duplicate().apply { rewind() }
-            if (planeBytes[i].size != bytes.limit()) planeBytes[i] = ByteArray(bytes.limit())
-            bytes.get(planeBytes[i])
-        }
-        val (ys, us, vs) = planeBytes
+        val ys = copyPlane(0, y.bytes)
+        val us = copyPlane(1, u.bytes)
+        val vs = copyPlane(2, v.bytes)
         for (i in 0 until count step 4) {
             val offset = indexes[i]
             val l = 298 * ((ys[indexes[i + 1]].toInt() and 255) - 16).coerceAtLeast(0)
@@ -65,6 +69,16 @@ internal class YuvPacker(private val width: Int, private val lookup: ByteArray, 
         output.put(packed)
         output.rewind()
         return false
+    }
+
+    private fun isFullDirectBuffer(buffer: ByteBuffer): Boolean =
+        buffer.isDirect && buffer.position() == 0 && buffer.limit() == buffer.capacity()
+
+    private fun copyPlane(index: Int, source: ByteBuffer): ByteArray {
+        val bytes = source.duplicate().apply { rewind() }
+        if (planeBytes[index].size != bytes.limit()) planeBytes[index] = ByteArray(bytes.limit())
+        bytes.get(planeBytes[index])
+        return planeBytes[index]
     }
 
     private fun rebuild(layout: Layout) {

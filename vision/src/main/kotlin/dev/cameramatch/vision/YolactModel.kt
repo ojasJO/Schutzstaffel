@@ -40,12 +40,15 @@ class YolactModel private constructor(
     private val scoreScratch = FloatArray(Classes * geometry.anchors)
     private val prototypeValues = prototypes.asFloatBuffer()
     private val coefficientValues = coefficients.asFloatBuffer()
+    private val inputs = arrayOf<Any>(input)
+    private val matrixValues = FloatArray(9)
     private val outputs = mutableMapOf<Int, Any>(0 to boxes, 1 to scores, 2 to prototypes, 3 to coefficients)
     private val inputScale = interpreter.getInputTensor(0).quantizationParams().scale
     private val inputZero = interpreter.getInputTensor(0).quantizationParams().zeroPoint
     private val quantized = YolactDecoder.quantizedLookup(inputScale, inputZero)
     private val packer = YuvPacker(geometry.width, quantized, geometry.height)
     private var usedNativePacking = false
+    private var closed = false
 
     init {
         require(interpreter.inputTensorCount == 1 && interpreter.outputTensorCount == 4)
@@ -66,14 +69,14 @@ class YolactModel private constructor(
 
     @Synchronized
     override fun observe(frame: CameraFrame, mode: ObservationMode): LocalObservation? {
+        if (closed) return null
         val startedAt = SystemClock.elapsedRealtimeNanos()
         val preview = frame.preview ?: return null
-        val matrix = FloatArray(9)
-        preview.analysisToPreview.getValues(matrix)
-        if (matrix[6] != 0f || matrix[7] != 0f || matrix[8] != 1f) return null
+        preview.analysisToPreview.getValues(matrixValues)
+        if (matrixValues[6] != 0f || matrixValues[7] != 0f || matrixValues[8] != 1f) return null
         val previewToAnalysis = PixelTransform(
-            matrix[0].toDouble(), matrix[1].toDouble(), matrix[2].toDouble(),
-            matrix[3].toDouble(), matrix[4].toDouble(), matrix[5].toDouble(),
+            matrixValues[0].toDouble(), matrixValues[1].toDouble(), matrixValues[2].toDouble(),
+            matrixValues[3].toDouble(), matrixValues[4].toDouble(), matrixValues[5].toDouble(),
         ).inverse() ?: return null
         val modelToAnalysis = prepareInput(frame)
         val analysisToModel = modelToAnalysis.inverse() ?: return null
@@ -85,7 +88,7 @@ class YolactModel private constructor(
         )
         val inferenceStart = SystemClock.elapsedRealtimeNanos()
         outputs.values.forEach { (it as ByteBuffer).rewind() }
-        interpreter.runForMultipleInputsOutputs(arrayOf(input), outputs)
+        interpreter.runForMultipleInputsOutputs(inputs, outputs)
         val inferenceEnd = SystemClock.elapsedRealtimeNanos()
         val decoded = YolactDecoder.decode(
             boxValues, scoreValues, prototypeValues, coefficientValues,
@@ -160,6 +163,8 @@ class YolactModel private constructor(
 
     @Synchronized
     override fun close() {
+        if (closed) return
+        closed = true
         try {
             interpreter.close()
         } finally {
@@ -223,7 +228,7 @@ class YolactModel private constructor(
                 return YolactModel(runtime, gpu, allowNativePacking, geometry).apply {
                     repeat(input.capacity()) { input.put(quantized[114]) }
                     input.rewind()
-                    interpreter.runForMultipleInputsOutputs(arrayOf(input), outputs)
+                    interpreter.runForMultipleInputsOutputs(inputs, outputs)
                 }
             } catch (failure: Throwable) {
                 try {
