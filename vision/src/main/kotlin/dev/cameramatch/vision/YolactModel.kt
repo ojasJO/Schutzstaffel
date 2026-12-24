@@ -37,6 +37,7 @@ class YolactModel private constructor(
     private val coefficients = allocate(geometry.anchors * Coefficients * Float.SIZE_BYTES)
     private val boxValues = boxes.asFloatBuffer()
     private val scoreValues = scores.asFloatBuffer()
+    private val scoreScratch = FloatArray(Classes * geometry.anchors)
     private val prototypeValues = prototypes.asFloatBuffer()
     private val coefficientValues = coefficients.asFloatBuffer()
     private val outputs = mutableMapOf<Int, Any>(0 to boxes, 1 to scores, 2 to prototypes, 3 to coefficients)
@@ -90,6 +91,7 @@ class YolactModel private constructor(
             boxValues, scoreValues, prototypeValues, coefficientValues,
             geometry = geometry,
             duelOnly = mode == ObservationMode.DUEL,
+            scoreBuffer = scoreScratch,
         )
         val decodedAt = SystemClock.elapsedRealtimeNanos()
         val features = if (mode == ObservationMode.GROUP) decoded.masks.map { mask ->
@@ -166,6 +168,7 @@ class YolactModel private constructor(
     }
 
     companion object {
+        private val GpuQualifiedModels = setOf("SM-M556B", "CPH2491")
         private const val ModelPath = "models/yolact-edge.tflite"
         private const val ModelDigest = "da7fa76f1b4a510581b9c7e99217f2fb751dd2c99cc540e2831d63cd02a123e4"
         private const val ModelBytes = 8_752_416
@@ -193,8 +196,8 @@ class YolactModel private constructor(
 
         private fun load(bytes: ByteArray, geometry: YolactGeometry, allowNativePacking: Boolean): YolactModel {
             val model = allocate(bytes.size).apply { put(bytes); rewind() }
-            // Only opt in the device profile measured against the desktop reference.
-            if (Build.MODEL == "SM-M556B" && Build.VERSION.SDK_INT == 36) {
+            // Only opt in the device profiles measured against the desktop reference.
+            if (Build.VERSION.SDK_INT == 36 && Build.MODEL in GpuQualifiedModels) {
                 try {
                     return warm(model, GpuDelegate(), allowNativePacking, geometry)
                 } catch (_: RuntimeException) {

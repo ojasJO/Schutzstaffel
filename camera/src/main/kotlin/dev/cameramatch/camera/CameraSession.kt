@@ -56,15 +56,27 @@ class CameraSession @MainThread constructor(
     private var failed = false
     private var status: CameraStatus? = null
     private var frameId = 0L
+    private var viewportDirty = true
+    private var cachedViewport: ViewportKey? = null
+    private val windowLocation = IntArray(2)
+    private val referencePoints = FloatArray(6)
+    private val updatedPoints = FloatArray(6)
+    private val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        viewportDirty = true
+    }
     private val updatePreview = ViewTreeObserver.OnPreDrawListener {
         bindIfReady()
         refreshTarget()
         true
     }
-    private val streamObserver = Observer<PreviewView.StreamState> { refreshTarget() }
+    private val streamObserver = Observer<PreviewView.StreamState> {
+        viewportDirty = true
+        refreshTarget()
+    }
     private val lifecycleObserver = LifecycleEventObserver { _, event ->
         when (event) {
             Lifecycle.Event.ON_START -> {
+                viewportDirty = true
                 bindIfReady()
                 refreshTarget()
             }
@@ -113,11 +125,14 @@ class CameraSession @MainThread constructor(
     }
 
     override fun onViewAttachedToWindow(view: View) {
+        viewportDirty = true
+        preview.addOnLayoutChangeListener(layoutListener)
         preview.viewTreeObserver.addOnPreDrawListener(updatePreview)
         bindIfReady()
     }
 
     override fun onViewDetachedFromWindow(view: View) {
+        preview.removeOnLayoutChangeListener(layoutListener)
         preview.viewTreeObserver.removeOnPreDrawListener(updatePreview)
         unbind()
         if (!failed) updateStatus(CameraStatus.Starting)
@@ -129,6 +144,7 @@ class CameraSession @MainThread constructor(
         if (closed) return
         closed = true
         preview.removeOnAttachStateChangeListener(this)
+        preview.removeOnLayoutChangeListener(layoutListener)
         if (preview.viewTreeObserver.isAlive) preview.viewTreeObserver.removeOnPreDrawListener(updatePreview)
         preview.previewStreamState.removeObserver(streamObserver)
         owner.lifecycle.removeObserver(lifecycleObserver)
@@ -140,9 +156,21 @@ class CameraSession @MainThread constructor(
         val service = provider ?: return
         if (closed || failed || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         val display = preview.display ?: return
+        val width = preview.width
+        val height = preview.height
+        val rotation = display.rotation
+        val layoutDirection = preview.layoutDirection
+        val existing = binding?.geometry
+        if (existing != null &&
+            existing.width == width &&
+            existing.height == height &&
+            existing.rotation == rotation &&
+            existing.layoutDirection == layoutDirection
+        ) {
+            return
+        }
         val viewport = preview.viewPort ?: return
-        val geometry = Geometry(preview.width, preview.height, display.rotation, preview.layoutDirection)
-        if (geometry == binding?.geometry) return
+        val geometry = Geometry(width, height, rotation, layoutDirection)
 
         unbind()
         updateStatus(CameraStatus.Starting)
@@ -194,24 +222,55 @@ class CameraSession @MainThread constructor(
             preview.previewStreamState.value != PreviewView.StreamState.STREAMING
         ) {
             target = null
+            cachedViewport = null
+            viewportDirty = true
+            return
+        }
+        preview.getLocationInWindow(windowLocation)
+        val previous = target
+        val cached = cachedViewport
+        if (!viewportDirty && previous != null && previous.bindingId == current.id && cached != null &&
+            cached.matches(
+                current.id, current.geometry.width, current.geometry.height,
+                current.geometry.rotation, current.geometry.layoutDirection,
+                windowLocation[0], windowLocation[1], preview.scaleX, preview.scaleY,
+            )
+        ) {
             return
         }
         val output = preview.outputTransform ?: run {
             target = null
+            cachedViewport = null
+            viewportDirty = true
             return
         }
-        val previous = target
         if (previous == null || previous.bindingId != current.id || !sameViewport(previous.output, output, current.geometry)) {
             target = Target(current.id, ids.incrementAndGet(), current.geometry, output)
         }
+        cachedViewport = ViewportKey(
+            current.id, current.geometry.width, current.geometry.height,
+            current.geometry.rotation, current.geometry.layoutDirection,
+            windowLocation[0], windowLocation[1], preview.scaleX, preview.scaleY,
+        )
+        viewportDirty = false
         updateStatus(CameraStatus.Streaming)
     }
 
     private fun sameViewport(before: OutputTransform, after: OutputTransform, geometry: Geometry): Boolean {
-        val reference = floatArrayOf(0f, 0f, geometry.width.toFloat(), 0f, 0f, geometry.height.toFloat())
-        val updated = reference.copyOf()
-        CoordinateTransform(before, after).mapPoints(updated)
-        return reference.indices.all { abs(reference[it] - updated[it]) < 0.01f }
+        val width = geometry.width.toFloat()
+        val height = geometry.height.toFloat()
+        referencePoints[0] = 0f
+        referencePoints[1] = 0f
+        referencePoints[2] = width
+        referencePoints[3] = 0f
+        referencePoints[4] = 0f
+        referencePoints[5] = height
+        referencePoints.copyInto(updatedPoints)
+        CoordinateTransform(before, after).mapPoints(updatedPoints)
+        for (i in referencePoints.indices) {
+            if (abs(referencePoints[i] - updatedPoints[i]) >= 0.01f) return false
+        }
+        return true
     }
 
     private fun analyze(image: ImageProxy, bindingId: Long) {
@@ -251,6 +310,8 @@ class CameraSession @MainThread constructor(
     private fun unbind() {
         activeBinding = 0L
         target = null
+        cachedViewport = null
+        viewportDirty = true
         val bound = binding ?: return
         binding = null
         bound.camera.cameraInfo.cameraState.removeObserver(bound.observer)
@@ -272,6 +333,39 @@ class CameraSession @MainThread constructor(
     }
 
     private data class Geometry(val width: Int, val height: Int, val rotation: Int, val layoutDirection: Int)
+
+    private data class ViewportKey(
+        val bindingId: Long,
+        val width: Int,
+        val height: Int,
+        val rotation: Int,
+        val layoutDirection: Int,
+        val windowX: Int,
+        val windowY: Int,
+        val scaleX: Float,
+        val scaleY: Float,
+    ) {
+        fun matches(
+            bindingId: Long,
+            width: Int,
+            height: Int,
+            rotation: Int,
+            layoutDirection: Int,
+            windowX: Int,
+            windowY: Int,
+            scaleX: Float,
+            scaleY: Float,
+        ): Boolean =
+            this.bindingId == bindingId &&
+                this.width == width &&
+                this.height == height &&
+                this.rotation == rotation &&
+                this.layoutDirection == layoutDirection &&
+                this.windowX == windowX &&
+                this.windowY == windowY &&
+                this.scaleX == scaleX &&
+                this.scaleY == scaleY
+    }
 
     private data class Binding(
         val id: Long,

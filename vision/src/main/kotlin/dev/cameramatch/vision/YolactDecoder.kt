@@ -89,18 +89,43 @@ internal object YolactDecoder {
         coefficientValues: FloatBuffer,
         geometry: YolactGeometry = PinnedGeometry,
         duelOnly: Boolean = false,
+        scoreBuffer: FloatArray? = null,
     ): DecodedPeople {
         val anchors = geometry.anchors
+        val scoreCount = Classes * anchors
+        val scores = if (scoreBuffer != null && scoreBuffer.size >= scoreCount) {
+            scoreBuffer
+        } else {
+            FloatArray(scoreCount)
+        }
+        // Bulk-copy once so candidate scanning avoids per-element direct buffer reads.
+        val scoreReader = scoreValues.duplicate()
+        scoreReader.position(0)
+        scoreReader.get(scores, 0, scoreCount)
         val candidates = ArrayList<Detection>()
+        val scaleX = geometry.boxScaleX
+        val scaleY = geometry.boxScaleY
         for (i in 0 until anchors) {
-            val score = scoreValues[i] // COCO class 0 is person.
+            val score = scores[i] // COCO class 0 is person.
             if (!score.isFinite() || score < ScoreThreshold) continue
-            if ((1 until Classes).any { scoreValues[it * anchors + i] > score }) continue
-            val coordinates = (0..3).map {
-                boxValues[i * 4 + it] * if (it % 2 == 0) geometry.boxScaleX else geometry.boxScaleY
+            var dominated = false
+            for (c in 1 until Classes) {
+                if (scores[c * anchors + i] > score) {
+                    dominated = true
+                    break
+                }
             }
-            if (coordinates.any { !it.isFinite() }) continue
-            val (left, top, right, bottom) = coordinates.map { it.coerceIn(0f, 1f) }
+            if (dominated) continue
+            val boxBase = i * 4
+            val rawLeft = boxValues[boxBase] * scaleX
+            val rawTop = boxValues[boxBase + 1] * scaleY
+            val rawRight = boxValues[boxBase + 2] * scaleX
+            val rawBottom = boxValues[boxBase + 3] * scaleY
+            if (!rawLeft.isFinite() || !rawTop.isFinite() || !rawRight.isFinite() || !rawBottom.isFinite()) continue
+            val left = rawLeft.coerceIn(0f, 1f)
+            val top = rawTop.coerceIn(0f, 1f)
+            val right = rawRight.coerceIn(0f, 1f)
+            val bottom = rawBottom.coerceIn(0f, 1f)
             if (right <= left || bottom <= top) continue
             candidates.add(Detection(i, score, left, top, right, bottom))
         }
