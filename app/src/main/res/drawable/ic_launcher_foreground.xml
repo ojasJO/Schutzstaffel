@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle outer hairline reticle ring -->
+    <path
+        android:strokeColor="#52C8A96A"
+        android:strokeWidth="1.4"
+        android:pathData="M54,28 A26,26 0 1,0 54,80 A26,26 0 1,0 54,28 Z" />
+    <!-- Four champagne-gold quadrant arcs -->
+    <path
+        android:strokeColor="#C8A96A"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:pathData="M43,35 A22,22 0 0,1 65,35" />
+    <path
+        android:strokeColor="#C8A96A"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:pathData="M73,43 A22,22 0 0,1 73,65" />
+    <path
+        android:strokeColor="#C8A96A"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:pathData="M65,73 A22,22 0 0,1 43,73" />
+    <path
+        android:strokeColor="#C8A96A"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:pathData="M35,65 A22,22 0 0,1 35,43" />
+    <!-- Minimal warm off-white crosshair ticks -->
+    <path
+        android:strokeColor="#F4F0E8"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M54,39 L54,47 M54,61 L54,69 M39,54 L47,54 M61,54 L69,54" />
+    <!-- Center warm off-white dot -->
+    <path
+        android:fillColor="#F4F0E8"
+        android:pathData="M54,51.2 A2.8,2.8 0 1,0 54,56.8 A2.8,2.8 0 1,0 54,51.2 Z" />
+</vector>
