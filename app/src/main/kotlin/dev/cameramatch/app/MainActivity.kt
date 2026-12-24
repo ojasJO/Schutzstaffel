@@ -314,11 +314,11 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
         }
         if (useEdgeControls) {
             Surface(
-                modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = 28.dp, bottom = 16.dp),
                 color = AltPalette.WarmOffWhite,
                 shape = RoundedCornerShape(18.dp),
             ) {
-                Row(Modifier.padding(horizontal = 4.dp)) {
+                Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
                     SecondaryHomeLink(stringResource(R.string.how_to_play)) { open(Route.Guide) }
                     SecondaryHomeLink(stringResource(R.string.settings)) { open(Route.Settings) }
                 }
