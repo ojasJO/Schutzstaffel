@@ -134,3 +134,32 @@ yolo export model=yolo26n-seg.pt format=onnx imgsz=320 opset=17 simplify=False e
 # From the repo root, with the exact local export paths.
 uv run --no-project --with-requirements tools/yolact-smoke-requirements.txt --with onnxruntime==1.32.0 python -B tools/compare_vision_models.py /path/to/yolo26n-seg-320.onnx /path/to/yolo26n-seg-416.onnx --threads 2 --runs 20
 ~~~
+
+### CPH2491 LiteRT benchmark (YOLACT-Edge vs YOLO26n-seg 320)
+
+Verified on OnePlus Nord 3 5G (`CPH2491`, Android 16 / API 36) using the checksummed portrait fixture and blank control. The `yolo26n-seg-320` FP32 `.tflite` was exported externally via `onnx2tf` (`flatbuffer_direct`, NCHW prototype output `[1, 32, 80, 80]`).
+
+| Model | Profile | Inference p50/p95 (ms) | Decode (ms) | Person score | Mask area | Blank |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| YOLACT-Edge 550x550 INT8 | GPU | 71 / 77 | — | 0.9883 | 7846 / 19044 (41.2%) | 0.0703 |
+| YOLACT-Edge 550x550 INT8 | NNAPI | 77 / 116 | — | 0.9883 | 7859 / 19044 | — |
+| YOLACT-Edge 550x550 INT8 | CPU 2t | 294 / 299 | — | 0.9883 | 7830 / 19044 | — |
+| YOLO26n-seg 320x320 FP32 | CPU 2t | 53 / 54 | 0 | 0.8905 | 2658 / 6400 (41.5%) | `blankMasks=0` |
+| YOLO26n-seg 320x320 FP32 | CPU 4t | 54 / 57 | 0 | — | — | — |
+| YOLO26n-seg 320x320 FP32 | GPU | Rejected (`Error applying delegate`) | — | — | — | — |
+| YOLO26n-seg 320x320 FP32 | NNAPI | Rejected (`Error applying delegate`) | — | — | — | — |
+
+On the same phone, CameraX `camera_us` shows a ~100–115 ms floor even at `192x108`, while `transform_us` is only `0.099 ms`. That confirms the capture-to-analysis bottleneck is inside the CameraX/ISP delivery path rather than frame transformation or YOLO26 CPU inference.
+
+### External conversion checks (NHWC prototype and NCNN tooling)
+
+- **ONNX/TFLite graph inspection (`onnx2tf 2.6.9`)**: The NCHW-proto export (`yolo26n-seg-320_float32.tflite`, 11,032,656 bytes) contains 460 ops including 4 `BATCH_MATMUL` ops (attention blocks), 28 `TRANSPOSE` ops, and a trailing `TRANSPOSE` `[1, 80, 80, 32]` -> `[1, 32, 80, 80]` before the final SiLU (`LOGISTIC` + `MUL`) on `output1`. Passing `-ofgd` (`--optimization_for_gpu_delegate`) under the default `flatbuffer_direct` backend produced no op changes (still 460 ops, 4 `BATCH_MATMUL`, 28 `TRANSPOSE`, `[1, 32, 80, 80]` output).
+- **NHWC-prototype TFLite export**: Appending a `Transpose([0, 2, 3, 1])` node to `output1` in an external ONNX copy and converting with `onnx2tf 2.6.9` cancelled the trailing `NHWC -> NCHW` transpose:
+  - `yolo26n-seg-320-nhwc-proto_float32.tflite` (11,032,396 bytes): 459 ops (27 `TRANSPOSE`, 4 `BATCH_MATMUL`), input `[1, 320, 320, 3]`, outputs `output0` `[1, 116, 2100]` and `output1_nhwc` `[1, 80, 80, 32]`. Passes LiteRT CPU validation with `0.000e+00` max abs diff against the NCHW-proto FP32 export (transposed) on `person_yolo.rgb`. Not yet benchmarked on `CPH2491` GPU/NNAPI.
+  - `yolo26n-seg-320-nhwc-proto_float16.tflite` (5,576,620 bytes): Fails LiteRT CPU `allocate_tensors()` (`CONV_2D` input type check, `tflite/kernels/conv.cc:360`).
+- **NCNN / PNNX tooling**: Neither `pnnx` nor `ncnn` is pre-installed locally on PATH or in Python 3.12; PyPI currently hosts `pnnx 20261020` and `ncnn 1.0.20261020` if a Vulkan conversion test is pursued later.
+
+### Licensing boundary
+
+Production builds remain strictly on the bundled **MIT-licensed** `yolact-edge.tflite`. Ultralytics YOLO26 weights and derived ONNX/TFLite exports carry **AGPL-3.0 / Enterprise** terms, must remain outside the repository, and are restricted to local/debug evaluation unless licensing terms are separately cleared.
+
