@@ -49,6 +49,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.delay
 
+/** Practice-only stale-warning window; live matches still enforce [LiveFrameNanos]. */
+private const val PracticeFrameNanos = DelayedFrameNanos
+
 @Composable
 internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
     val preview = remember(activity) { PreviewView(activity) }
@@ -94,9 +97,10 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                 }
                 activity.mainExecutor.execute {
                     if (!disposedFlag.get() && output.transformGeneration == camera.previewGeneration) {
+                        val delivered = SystemClock.elapsedRealtimeNanos()
+                        now = delivered
                         observation = output
                         if (BuildConfig.DEBUG) output.timing?.let { timing ->
-                            val delivered = SystemClock.elapsedRealtimeNanos()
                             val cameraNanos = arrivedAt - output.sceneTimeNanos
                             val transformNanos = timing.beforeAnalysisNanos - cameraNanos
                             android.util.Log.d(
@@ -147,6 +151,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
         return assessReticle(
             frame, Point(frame.previewWidth / 2.0, frame.previewHeight / 2.0), time,
             session?.previewGeneration ?: return ReticleResult.STALE,
+            maxAgeNanos = PracticeFrameNanos,
         )
     }
     val live = evaluate(now)
