@@ -51,7 +51,7 @@ Debug lint reported 0 errors, 8 warnings and 2 hints. Warnings cover SDK version
 
 ## Dependency notices
 
-The packaged MIT notices credit [NXP](vision/src/main/assets/models/NXP-LICENSE.txt) and [Haotian Liu and Rafael A. Rivera-Soto](vision/src/main/assets/models/YOLACT-EDGE-MODEL-LICENSE.txt). See [model provenance](tools/yolact-model.md). The [version catalog](gradle/libs.versions.toml) pins AndroidX including Compose, CameraX and DataStore, Kotlin, LiteRT, ZXing and Filament (Apache 2.0), protobuf Java Lite (BSD 3-Clause) and Bouncy Castle (Bouncy Castle Licence). Preserve upstream notices when redistributing packages. This inventory covers the main dependencies.
+The packaged MIT notices credit [NXP](vision/src/main/assets/models/NXP-LICENSE.txt) and [Haotian Liu and Rafael A. Rivera-Soto](vision/src/main/assets/models/YOLACT-EDGE-MODEL-LICENSE.txt). See [model provenance](tools/yolact-model.md). The gun models and sounds are CC0 and are credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The [version catalog](gradle/libs.versions.toml) pins AndroidX including Compose, CameraX and DataStore, Kotlin, LiteRT, ZXing and Filament (Apache 2.0), protobuf Java Lite (BSD 3-Clause) and Bouncy Castle (Bouncy Castle Licence). Preserve upstream notices when redistributing packages. This inventory covers the main dependencies.
 
 ## Remaining qualification
 

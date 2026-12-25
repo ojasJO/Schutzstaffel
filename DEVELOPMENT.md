@@ -59,9 +59,11 @@ The integration branch starts from `3261aa7`. The standalone prototype used a di
 
 The client keeps the existing CameraX viewport, YOLACT model, observation ring, 100 ms freshness check, and calibration gate. Both hosting modes still enter RoomHub and RoomAuthority through the existing Protobuf contract. The presentation module receives local shot IDs, confirmed damage IDs, the reload deadline and device preferences. It receives no camera frames or room credentials.
 
-The original animated projector and four short sounds are checked in. Regenerate them with `python presentation/tools/generate_projector.py` using Python 3.11. This generator uses only the standard library. The earlier Blender experiment in `generate_assets.py` produces separate assets.
+Seven guns are checked in under `presentation/src/main/assets/guns`. The original projector and its four sounds come from `python presentation/tools/generate_projector.py`, which needs only Python 3.11. The other six use CC0 models and recordings. `presentation/tools/import_guns.py` rebuilds them and lists the files it needs, and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) gives their sources.
 
-On Android 15 and 16, open **Camera Check** and try a practice shot. Check that the preview remains visible behind the model and the reticle stays fixed. Repeat with mirrored controls, reduced motion, muted audio and after backgrounding. In a real duel, verify that held fire stops on focus loss, the reload animation follows the authoritative deadline, and reconnecting does not replay old effects. Physical-device verification is still required.
+To add a gun, give it the clips Idle, Fire (at most 180 ms) and Reload (2 seconds), add it to `Gun.kt` with its sound times, and list its files in the notices. `GunTest` checks the clips, and the release audit checks the notices. The earlier Blender experiment in `generate_assets.py` produces separate assets.
+
+Open **Guns** from the home screen to try the shot and reload of each gun without a camera. On Android 15 and 16, open **Camera Check** and try a practice shot. Check that the preview remains visible behind the model and the reticle stays fixed. Repeat with mirrored controls, reduced motion, muted audio and after backgrounding. In a real duel, verify that held fire stops on focus loss, the reload animation follows the authoritative deadline, and reconnecting does not replay old effects. Physical-device verification is still required.
 
 ## Build prerequisites
 

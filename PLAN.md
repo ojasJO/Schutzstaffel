@@ -271,7 +271,9 @@ At eight players and five rounds per second the maximum ordinary input rate is 4
 
 Compose the display in three layers. CameraX owns the background. Filament renders a transparent, screen-relative first-person weapon with a fixed perspective and no real-world anchoring. Compose draws the topmost HUD and touch regions. Prototype a compatible PreviewView texture-backed path with a translucent renderer surface and verify z-order, alpha, rotation, latency and surface recreation across manufacturers. If compositing costs too much, retain the animated sprite option or implement a single custom compositor.
 
-Author one rigged GLB with idle, fire and reload clips. Start with a shared material, baked textures and simple lighting. Align reload progress with the authoritative deadline and cancel clips on death. Small damped cosmetic recoil and gyro sway affect only the weapon. No virtual aim offset. Pool muzzle particles. Preload short audio samples and avoid camera-frame work on the UI thread.
+Bundle one GLB per gun in the cosmetic collection. Every GLB has the same Idle, Fire and Reload clips, so one renderer shows all of them and holds one model in memory at a time. Fire clips fit within the 200 ms shot interval. Reload clips last exactly 2 seconds, and their sounds are scheduled from the same deadline. Reuse CC0 models and sounds, and list each file in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The release audit rejects models and sounds that are not listed.
+
+Start with a shared material, baked textures and simple lighting. Align reload progress with the authoritative deadline and cancel clips on death. Small damped cosmetic recoil and gyro sway affect only the weapon. No virtual aim offset. Pool muzzle particles. Preload short audio samples and avoid camera-frame work on the UI thread.
 
 | Work | Proposed initial budget | Response if missed |
 |---|---|---|

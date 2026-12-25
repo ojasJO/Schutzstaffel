@@ -28,6 +28,10 @@ The first release candidate is a complete two-player game over both transports. 
 
 No armor, inventory, grenades, healing, special powers, minimap, zoom, headshot multiplier, voice chat, ranked play, advertising, progression or host migration. World-anchored grenades and proximity effects would require a separate shared spatial model. A decorative weapon attached to the viewport needs no plane detection or AR session.
 
+### Cosmetic gun collection
+
+A player can choose a rifle, submachine gun, pistol, revolver, shotgun, sniper rifle or the original projector from the home screen. The choice is saved on that phone and can be changed between matches. It changes the model, animation and sound only. Every gun uses the damage, fire interval, magazine and reload time in section 3. The choice is not sent to the room, so other players and the authority never see it. Guns with different rules would need agreement on balance and a protocol change.
+
 ## 2. Player flow and interface
 
 1. **Home.** Choose local or internet play, create or join, adjust settings or enter a local camera diagnostic. Assign temporary numbered slots. Optional display labels remain cosmetic.
@@ -62,7 +66,7 @@ White reticle means no valid target. Small inward brackets indicate a locally el
 | Roster | Duel 2, FFA 3–8, teams 2v2 to 4v4 with balanced sides |
 | Duration | 5 minutes, selectable 3, 5 or 10 |
 | Health | 100 integer units |
-| Weapon | One automatic hitscan weapon, no random spread or range falloff |
+| Weapon | One automatic hitscan weapon, no random spread or range falloff. Seven cosmetic guns share these rules |
 | Damage | 20 per confirmed hit, capped at remaining health |
 | Fire interval | 200 ms, first round immediate |
 | Magazine | 25, unlimited reserve |
