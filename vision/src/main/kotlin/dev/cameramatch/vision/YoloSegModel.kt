@@ -49,6 +49,9 @@ class YoloSegModel private constructor(
     private val bgrScratch = allocate(pixelCount * 3)
     private val bgrBytes = ByteArray(pixelCount * 3)
     private val inputBuffer = allocate(pixelCount * 3 * typeBytes(inputType))
+    private val floatInputView = if (inputType == DataType.FLOAT32) inputBuffer.asFloatBuffer() else null
+    private val floatScratch = if (inputType == DataType.FLOAT32) FloatArray(pixelCount * 3) else null
+    private val quantScratch = if (inputType == DataType.INT8 || inputType == DataType.UINT8) ByteArray(pixelCount * 3) else null
     private val predCount = YoloSegDecoder.PredictionChannels * anchors
     private val predBuffer = allocate(predCount * typeBytes(predType))
     private val protoCount = maskWidth * maskHeight * YoloSegDecoder.Coefficients
@@ -173,28 +176,44 @@ class YoloSegModel private constructor(
         val count = pixelCount * 3
         when (inputType) {
             DataType.FLOAT32 -> {
-                val floats = inputBuffer.asFloatBuffer()
-                for (i in 0 until count step 3) {
-                    floats.put(floatLookup[bgrBytes[i + 2].toInt() and 0xff])
-                    floats.put(floatLookup[bgrBytes[i + 1].toInt() and 0xff])
-                    floats.put(floatLookup[bgrBytes[i].toInt() and 0xff])
+                val dst = floatScratch!!
+                val lut = floatLookup
+                var i = 0
+                while (i < count) {
+                    dst[i] = lut[bgrBytes[i + 2].toInt() and 0xff]
+                    dst[i + 1] = lut[bgrBytes[i + 1].toInt() and 0xff]
+                    dst[i + 2] = lut[bgrBytes[i].toInt() and 0xff]
+                    i += 3
+                }
+                floatInputView!!.apply {
+                    clear()
+                    put(dst)
+                    rewind()
                 }
             }
             DataType.INT8 -> {
+                val dst = quantScratch!!
                 val lut = int8Lookup!!
-                for (i in 0 until count step 3) {
-                    inputBuffer.put(lut[bgrBytes[i + 2].toInt() and 0xff])
-                    inputBuffer.put(lut[bgrBytes[i + 1].toInt() and 0xff])
-                    inputBuffer.put(lut[bgrBytes[i].toInt() and 0xff])
+                var i = 0
+                while (i < count) {
+                    dst[i] = lut[bgrBytes[i + 2].toInt() and 0xff]
+                    dst[i + 1] = lut[bgrBytes[i + 1].toInt() and 0xff]
+                    dst[i + 2] = lut[bgrBytes[i].toInt() and 0xff]
+                    i += 3
                 }
+                inputBuffer.put(dst)
             }
             DataType.UINT8 -> {
+                val dst = quantScratch!!
                 val lut = uint8Lookup!!
-                for (i in 0 until count step 3) {
-                    inputBuffer.put(lut[bgrBytes[i + 2].toInt() and 0xff])
-                    inputBuffer.put(lut[bgrBytes[i + 1].toInt() and 0xff])
-                    inputBuffer.put(lut[bgrBytes[i].toInt() and 0xff])
+                var i = 0
+                while (i < count) {
+                    dst[i] = lut[bgrBytes[i + 2].toInt() and 0xff]
+                    dst[i + 1] = lut[bgrBytes[i + 1].toInt() and 0xff]
+                    dst[i + 2] = lut[bgrBytes[i].toInt() and 0xff]
+                    i += 3
                 }
+                inputBuffer.put(dst)
             }
             else -> error("Unsupported YOLO input type: $inputType")
         }
