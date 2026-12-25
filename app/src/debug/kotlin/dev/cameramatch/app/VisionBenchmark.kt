@@ -3,6 +3,7 @@ package dev.cameramatch.app
 import android.app.Instrumentation
 import android.os.Bundle
 import android.os.SystemClock
+import dev.cameramatch.vision.YoloSegBenchmark
 import dev.cameramatch.vision.YuvPackingBenchmark
 import org.tensorflow.lite.Interpreter
 import org.tensorflow.lite.gpu.GpuDelegate
@@ -21,7 +22,17 @@ class VisionBenchmark : Instrumentation() {
     }
 
     override fun onStart() {
-        val result = runCatching { if (profile == "preprocess") YuvPackingBenchmark.run() else measure() }
+        val result = runCatching {
+            when {
+                profile == "preprocess" -> YuvPackingBenchmark.run()
+                profile.startsWith("yolo-") -> YoloSegBenchmark.run(
+                    targetContext.filesDir.resolve(candidate ?: "yolo26n-seg-320_float32.tflite"),
+                    targetContext.filesDir.resolve("person_yolo.rgb"),
+                    profile.removePrefix("yolo-"),
+                )
+                else -> measure()
+            }
+        }
         finish(if (result.isSuccess) -1 else 0, Bundle().apply {
             putString("result", result.getOrElse { it.toString() })
         })
