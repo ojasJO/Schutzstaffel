@@ -267,6 +267,8 @@ internal fun MatchScreen(
                         damage = if (client.damageEvent?.targetSlot == own.slot) client.hitEventId else 0L,
                         reloadEnd = if (reloading) now + (own.reloadUntilMs - authorityNow) else 0L,
                         alive = own.health > 0,
+                        weaponStyle = settings.weaponStyle,
+                        soundPack = settings.soundPack,
                     )
                 }
                 RoundHud(
@@ -1367,8 +1369,8 @@ private fun MatchCamera(
     val statusCallback by rememberUpdatedState(onStatus)
     DisposableEffect(preview) {
         var disposed = false
-        val worker = Executors.newSingleThreadExecutor()
-        val model = AtomicReference<YolactModel>()
+        val worker = VisionRuntime.executor
+        val model = AtomicReference<YolactModel>(VisionRuntime.current())
         lateinit var session: CameraSession
         session = CameraSession(preview, activity, { status ->
             if (status is CameraStatus.Failed && !disposed) activity.mainExecutor.execute {
@@ -1391,10 +1393,9 @@ private fun MatchCamera(
             }
         }
         onSession(session)
-        worker.execute {
-            val result = runCatching { openVisionModel(activity) }
-            model.set(result.getOrNull())
-            activity.mainExecutor.execute {
+        if (model.get() == null) {
+            VisionRuntime.ensureReady(activity) { result ->
+                model.set(result.getOrNull())
                 if (!disposed && result.isFailure) statusCallback("The local camera model couldn't be verified.")
             }
         }
@@ -1421,8 +1422,6 @@ private fun MatchCamera(
             frames.invalidate(SystemClock.elapsedRealtimeNanos())
             session.close()
             onSession(null)
-            worker.execute { model.getAndSet(null)?.close() }
-            worker.shutdown()
         }
     }
     AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
