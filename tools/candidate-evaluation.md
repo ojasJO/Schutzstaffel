@@ -160,9 +160,14 @@ On the same phone, CameraX `camera_us` shows a ~100–115 ms floor even at `192x
 - **Live `CPH2491` `YOLO320/CPU` with bulk buffer packing (throttled state)**:
   - Replacing per-element `ByteBuffer.put` with bulk `FloatArray` writes cut `preprocess_us` from **`20–32 ms` down to `1.2–1.8 ms`**.
   - Even under moderate thermal throttling (`19%` battery, `40.5°C` battery, `CPU/GPU/NPU 71.1°C`, `shell_skin 41.0°C mStatus=2`), live `CameraTiming` measured `camera_us=94–126 ms`, `preprocess_us=1.2–1.8 ms`, `inference_us=55–68 ms`, `decode_us=0.24–0.46 ms`, `age_us=157–192 ms` (~15 FPS steady).
-- **NCNN / PNNX FP16 conversion (desktop verified)**:
+- **NCNN / PNNX FP16 conversion & `CPH2491` hardware benchmark**:
   - `pnnx yolo26n-seg-320.onnx inputshape=[1,3,320,320] fp16=1` (`pnnx 20261020`, `ncnn 1.0.20261020`) converted cleanly with **0 unsupported ops** (`2.329 GFLOPs`, `33.995M` memory OPS): `yolo26n_seg_320.ncnn.bin` (**5.49 MB**), `yolo26n_seg_320.ncnn.param` (31 KB), inputs `['in0']`, outputs `['out0' (116, 2100), 'out1' (32, 80, 80)]`.
-  - Desktop **NCNN 2t CPU**: **`16.50 ms` p50 / `23.47 ms` p95**, top person score **`0.8907`**, box `[119.36, 164.23, 217.04, 310.58]` — matching ONNX/LiteRT at half the weight size of FP32 LiteRT, and ready for an Android **NCNN Vulkan** GPU probe.
+  - Desktop **NCNN 2t CPU**: **`16.50 ms` p50 / `23.47 ms` p95**, top person score **`0.8907`**, box `[119.36, 164.23, 217.04, 310.58]`.
+  - **`CPH2491` (`Mali-G710 MC10`, 50 runs each, standalone static `arm64-v8a` binary via NDK 30 + `ncnn-20261020-android-vulkan`)**:
+    - **`NCNN cpu2` (FP16)**: `min=19.57 ms`, **`p50=20.60 ms`**, **`p95=21.89 ms`**, `max=25.56 ms`, `score=0.8857`, box `[119.5, 163.9, 216.5, 311.2]` (**exact match**)
+    - **`NCNN cpu4` (FP16)**: `min=13.84 ms`, **`p50=16.07 ms`**, `p95=23.37 ms`, `max=25.76 ms`, `score=0.8857`, box `[119.5, 163.9, 216.5, 311.2]` (**exact match**)
+    - `NCNN vulkan_fp16`: `min=36.15 ms`, `p50=43.29 ms`, `p95=79.58 ms`, `max=89.70 ms`, `score=0.8906`, box `[13.9, 19.2, 25.3, 36.2]` (**incorrect box scaling** under `fp16_arithmetic=true`, and 2.7× slower than CPU)
+  - **Winner on `CPH2491`**: **`NCNN FP16` CPU** (`16.07 ms` p50 on 4t / `20.60 ms` p50 on 2t) — **2.6–3.3× faster** than LiteRT FP32 CPU (`53 ms`), **4.4× faster** than YOLACT-Edge GPU (`71 ms`), and **18.3× faster** than YOLACT-Edge CPU (`294 ms`). Combined with `1.3 ms` preprocessing and `0.3 ms` decode, total on-device vision work is **`~18–22 ms`**.
 
 ### Licensing boundary
 
