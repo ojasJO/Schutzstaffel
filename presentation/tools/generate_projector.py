@@ -7,7 +7,7 @@ import struct
 import wave
 
 root = pathlib.Path(__file__).resolve().parents[1] / 'src/main'
-(root / 'assets').mkdir(parents=True, exist_ok=True)
+(root / 'assets/guns').mkdir(parents=True, exist_ok=True)
 (root / 'res/raw').mkdir(parents=True, exist_ok=True)
 rng = random.Random(4)
 for name, duration, start, slope in [
@@ -78,18 +78,33 @@ body('Housing', [
 body('Cell', [(0,-.158,-.11,.065,.105,.053,edge),(0,-.237,-.11,.068,.02,.055,orange)])
 body('Emitter', [(0,-.03,-.515,.058,.058,.01,glow)])
 nodes.append(dict(name='Pivot',children=[0,1,2]))
-def clip(name, node, times, xyz):
-    animations.append(dict(name=name,channels=[dict(sampler=0,target=dict(node=node,path='translation'))],
-        samplers=[dict(input=buffer(times,1,True),output=buffer([x for v in xyz for x in v],3))]))
-zero = (0,0,0)
-clip('Idle',3,[0,1,2],[zero,(0,.006,0),zero])
-clip('Fire',3,[0,.035,.16],[zero,(0,.025,.065),zero])
-clip('Reload',1,[0,.35,.6,1.3,1.65,2],[zero,zero,(0,-.28,0),(0,-.28,0),zero,zero])
-model = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[3])], nodes=nodes, meshes=meshes,
+def turn(yaw, pitch, roll=0):
+    y,p,r = (math.radians(a)/2 for a in (yaw,pitch,roll))
+    sy,cy,sp,cp,sr,cr = math.sin(y),math.cos(y),math.sin(p),math.cos(p),math.sin(r),math.cos(r)
+    return (cy*sp*cr+sy*cp*sr, sy*cp*cr-cy*sp*sr, cy*cp*sr-sy*sp*cr, cy*cp*cr+sy*sp*sr)
+# The app only mirrors this node. import_guns.py gives every other gun the same Mount, Pivot and clips.
+nodes.append(dict(name='Mount',children=[3],translation=[.26,-.33,-.92],rotation=turn(17,10)))
+def clip(name, *tracks):
+    channels, samplers = [], []
+    for node, path, times, values in tracks:
+        channels.append(dict(sampler=len(samplers),target=dict(node=node,path=path)))
+        samplers.append(dict(input=buffer(times,1,True),output=buffer([x for v in values for x in v],len(values[0]))))
+    animations.append(dict(name=name,channels=channels,samplers=samplers))
+zero, still = (0,0,0), (0,0,0,1)
+# Idle also returns every animated part to rest, which cancels an interrupted reload.
+clip('Idle',(4,'translation',[0,1,2],[(.26,-.33,-.92),(.26,-.324,-.92),(.26,-.33,-.92)]),
+     (3,'translation',[0,2],[zero,zero]),(3,'rotation',[0,2],[still,still]),
+     (1,'translation',[0,2],[zero,zero]))
+clip('Fire',(3,'translation',[0,.035,.16],[zero,(0,.025,.065),zero]))
+steps = [i/10 for i in range(21)]
+lean = [math.sin(math.pi*t/2) for t in steps]
+clip('Reload',(1,'translation',[0,.35,.6,1.3,1.65,2],[zero,zero,(0,-.28,0),(0,-.28,0),zero,zero]),
+     (3,'translation',steps,[(0,-.04*k,0) for k in lean]),(3,'rotation',steps,[turn(0,0,35*k) for k in lean]))
+model = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[4])], nodes=nodes, meshes=meshes,
              extensionsUsed=['KHR_materials_unlit'], materials=[dict(doubleSided=True,
              extensions=dict(KHR_materials_unlit={}))], buffers=[dict(byteLength=len(data))],
              bufferViews=views, accessors=access, animations=animations)
 header = json.dumps(model,separators=(',',':')).encode()
 header += b' '*(-len(header)%4)
-(root/'assets/projector.glb').write_bytes(struct.pack('<4sIII4s',b'glTF',2,28+len(header)+len(data),
+(root/'assets/guns/projector.glb').write_bytes(struct.pack('<4sIII4s',b'glTF',2,28+len(header)+len(data),
     len(header),b'JSON') + header + struct.pack('<I4s',len(data),b'BIN\0') + data)

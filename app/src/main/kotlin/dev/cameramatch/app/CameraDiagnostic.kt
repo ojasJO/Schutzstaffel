@@ -128,6 +128,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
             if (status == CameraStatus.Streaming && modelStatus.isEmpty()) {
                 WeaponLayer(
                     modifier = Modifier.fillMaxSize(),
+                    gun = settings.gun,
                     mirrored = settings.mirrored,
                     reducedMotion = settings.reducedMotion || reduceEffects,
                     volume = settings.volume,

@@ -2,3 +2,4 @@
 *.tflite binary
 *.glb binary
 *.wav binary
+*.ogg binary

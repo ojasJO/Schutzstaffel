@@ -1,5 +1,6 @@
 package dev.cameramatch.app
 
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -37,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,8 +59,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.cameramatch.presentation.WeaponLayer
 import kotlinx.coroutines.delay
 
 private enum class MockPhase {
@@ -203,6 +207,8 @@ private data class MockMatchState(
 internal fun MockMatchScreen(onExit: () -> Unit) {
     var state by remember { mutableStateOf(MockMatchState()) }
     var menuOpen by remember { mutableStateOf(false) }
+    val settings = gameSettings(LocalContext.current)
+    var reloadEnd by remember { mutableLongStateOf(0L) }
 
     // Countdown auto-step (3 -> 2 -> 1 -> Active)
     LaunchedEffect(state.phase, state.countdownSeconds) {
@@ -236,9 +242,11 @@ internal fun MockMatchScreen(onExit: () -> Unit) {
     // Reload timer
     LaunchedEffect(state.reloading) {
         if (state.reloading) {
-            delay(1050L)
+            reloadEnd = SystemClock.elapsedRealtime() + 2_000L
+            delay(2_000L)
             state = state.copy(ammo = state.maxAmmo, reloading = false, transientStatus = null)
         }
+        reloadEnd = 0L
     }
 
     // Clear transient status banner after short pause
@@ -415,6 +423,19 @@ internal fun MockMatchScreen(onExit: () -> Unit) {
 
                     MockPhase.COUNTDOWN, MockPhase.ACTIVE -> {
                         val countdown = state.phase == MockPhase.COUNTDOWN
+                        if (!state.paused) WeaponLayer(
+                            modifier = Modifier.fillMaxSize(),
+                            gun = settings.gun,
+                            mirrored = false,
+                            reducedMotion = settings.reducedMotion,
+                            volume = settings.volume,
+                            haptics = settings.haptics,
+                            shot = state.acceptedShots.toLong(),
+                            hit = state.hitEventId,
+                            damage = state.damageEventId,
+                            reloadEnd = reloadEnd,
+                            alive = state.health > 0,
+                        )
                         MockRoundHud(
                             health = state.health,
                             ammo = state.ammo,
