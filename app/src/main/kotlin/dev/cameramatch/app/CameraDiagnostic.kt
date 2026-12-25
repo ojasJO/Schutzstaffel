@@ -38,14 +38,20 @@ import androidx.compose.ui.viewinterop.AndroidView
 import dev.cameramatch.camera.CameraSession
 import dev.cameramatch.camera.CameraStatus
 import dev.cameramatch.presentation.WeaponLayer
+import dev.cameramatch.vision.FrameObserver
 import dev.cameramatch.vision.LocalObservation
 import dev.cameramatch.vision.Point
 import dev.cameramatch.vision.ReticleResult
 import dev.cameramatch.vision.YolactModel
+import dev.cameramatch.vision.YoloNcnnModel
+import dev.cameramatch.vision.YoloSegModel
 import dev.cameramatch.vision.assessReticle
-import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.delay
+
+/** Practice-only stale-warning window; live matches still enforce [LiveFrameNanos]. */
+private const val PracticeFrameNanos = DelayedFrameNanos
 
 @Composable
 internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
@@ -59,52 +65,81 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
     val settings = gameSettings(activity)
     val reduceEffects = thermalQuality(activity)
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtimeNanos()) }
+    val yoloAvailable = remember(activity) { hasYoloCandidate(activity) }
+    var useYolo by remember { mutableStateOf(false) }
+    var switchingModel by remember { mutableStateOf(false) }
+    val observer = remember { AtomicReference<FrameObserver?>(null) }
+    val disposedFlag = remember { AtomicBoolean(false) }
 
     DisposableEffect(preview) {
-        val worker = Executors.newSingleThreadExecutor()
-        val model = AtomicReference<YolactModel>()
-        var disposed = false
+        val worker = VisionRuntime.executor
+        disposedFlag.set(false)
+        observer.set(VisionRuntime.current())
         lateinit var camera: CameraSession
         camera = CameraSession(preview, activity, {
             status = it
             if (it != CameraStatus.Streaming) observation = null
         }, worker) { frame ->
-            val engine = model.get()
+            val engine = observer.get()
+            val frameWidth = frame.width
+            val frameHeight = frame.height
+            val arrivedAt = frame.arrivedAtNanos
             val output = engine?.observe(frame)
-            if (output != null) activity.mainExecutor.execute {
-                if (!disposed && output.transformGeneration == camera.previewGeneration) {
-                    observation = output
-                    if (BuildConfig.DEBUG) output.timing?.let { timing ->
+            if (output != null) {
+                val modelLabel = when (engine) {
+                    is YoloNcnnModel -> "YOLO320/${engine.backend}"
+                    is YoloSegModel -> "YOLO320/${engine.backend}"
+                    is YolactModel -> "YOLACT/${engine.backend}"
+                    else -> "UNKNOWN"
+                }
+                val inputSize = when (engine) {
+                    is YoloNcnnModel -> engine.inputSize
+                    is YoloSegModel -> engine.inputSize
+                    is YolactModel -> engine.inputSize
+                    else -> "?"
+                }
+                activity.mainExecutor.execute {
+                    if (!disposedFlag.get() && output.transformGeneration == camera.previewGeneration) {
                         val delivered = SystemClock.elapsedRealtimeNanos()
-                        android.util.Log.d(
-                            "CameraTiming",
-                            "${engine.backend} input=${engine.inputSize} native=${timing.nativePacking} clock=${if (timing.captureTimestampKnown) "capture" else "arrival"}" +
-                                " age_us=${(delivered - output.sceneTimeNanos) / 1_000}" +
-                                " before_analysis_us=${timing.beforeAnalysisNanos / 1_000}" +
-                                " preprocess_us=${timing.preprocessNanos / 1_000}" +
-                                " inference_us=${output.inferenceNanos / 1_000}" +
-                                " decode_us=${timing.decodeNanos / 1_000}" +
-                                " appearance_us=${timing.appearanceNanos / 1_000}" +
-                                " delivery_us=${(delivered - output.completedAtNanos) / 1_000}" +
-                                " people=${output.masks.size}",
-                        )
+                        now = delivered
+                        observation = output
+                        if (BuildConfig.DEBUG) output.timing?.let { timing ->
+                            val cameraNanos = arrivedAt - output.sceneTimeNanos
+                            val transformNanos = timing.beforeAnalysisNanos - cameraNanos
+                            android.util.Log.d(
+                                "CameraTiming",
+                                "model=$modelLabel input=$inputSize src=${frameWidth}x${frameHeight} native=${timing.nativePacking} clock=${if (timing.captureTimestampKnown) "capture" else "arrival"}" +
+                                    " age_us=${(delivered - output.sceneTimeNanos) / 1_000}" +
+                                    " before_analysis_us=${timing.beforeAnalysisNanos / 1_000}" +
+                                    " camera_us=${cameraNanos / 1_000}" +
+                                    " transform_us=${transformNanos / 1_000}" +
+                                    " preprocess_us=${timing.preprocessNanos / 1_000}" +
+                                    " inference_us=${output.inferenceNanos / 1_000}" +
+                                    " decode_us=${timing.decodeNanos / 1_000}" +
+                                    " appearance_us=${timing.appearanceNanos / 1_000}" +
+                                    " delivery_us=${(delivered - output.completedAtNanos) / 1_000}" +
+                                    " people=${output.masks.size}",
+                            )
+                        }
                     }
                 }
             }
         }
         session = camera
-        worker.execute {
-            val initialized = runCatching { openVisionModel(activity) }
-            model.set(initialized.getOrNull())
-            activity.mainExecutor.execute {
-                if (!disposed) modelStatus = if (initialized.isSuccess) "" else "Local camera model unavailable."
+        if (observer.get() != null) {
+            modelStatus = ""
+        } else {
+            VisionRuntime.ensureReady(activity) { initialized ->
+                if (disposedFlag.get()) return@ensureReady
+                observer.set(initialized.getOrNull())
+                modelStatus = if (initialized.isSuccess) "" else "Local camera model unavailable."
             }
         }
         onDispose {
-            disposed = true
+            disposedFlag.set(true)
+            observer.set(null)
             camera.close()
-            worker.execute { model.getAndSet(null)?.close() }
-            worker.shutdown()
+            if (BuildConfig.DEBUG) VisionRuntime.closeYoloDebug()
         }
     }
     LaunchedEffect(preview) {
@@ -119,6 +154,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
         return assessReticle(
             frame, Point(frame.previewWidth / 2.0, frame.previewHeight / 2.0), time,
             session?.previewGeneration ?: return ReticleResult.STALE,
+            maxAgeNanos = PracticeFrameNanos,
         )
     }
     val live = evaluate(now)
@@ -184,6 +220,62 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                 diagnostic?.let {
                     HudPill(modifier = Modifier.align(Alignment.TopCenter)) {
                         Text(it, color = AltPalette.WarmOffWhite, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                if (yoloAvailable) {
+                    HudPill(
+                        modifier = Modifier.align(Alignment.TopEnd),
+                        accentBorder = useYolo,
+                        padding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                    ) {
+                        TextButton(
+                            enabled = !switchingModel,
+                            onClick = {
+                                val nextYolo = !useYolo
+                                switchingModel = true
+                                observation = null
+                                result = null
+                                if (nextYolo) {
+                                    modelStatus = "Loading YOLO 320…"
+                                    VisionRuntime.openYoloDebug(activity) { loaded ->
+                                        if (disposedFlag.get()) return@openYoloDebug
+                                        switchingModel = false
+                                        loaded.onSuccess { yolo ->
+                                            observer.set(yolo)
+                                            useYolo = true
+                                            modelStatus = ""
+                                        }.onFailure { err ->
+                                            useYolo = false
+                                            observer.set(VisionRuntime.current())
+                                            modelStatus = if (observer.get() != null) "" else "Local camera model unavailable."
+                                            result = "YOLO load failed: ${err.message ?: "unknown"}"
+                                        }
+                                    }
+                                } else {
+                                    modelStatus = "Switching to YOLACT…"
+                                    VisionRuntime.ensureReady(activity) { loaded ->
+                                        if (disposedFlag.get()) return@ensureReady
+                                        switchingModel = false
+                                        loaded.onSuccess { yolact ->
+                                            observer.set(yolact)
+                                            useYolo = false
+                                            modelStatus = ""
+                                            VisionRuntime.closeYoloDebug()
+                                        }.onFailure {
+                                            modelStatus = "Local camera model unavailable."
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.heightIn(min = 38.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                if (useYolo) "YOLO 320" else "YOLACT",
+                                color = if (useYolo) AltPalette.ChampagneGold else AltPalette.WarmOffWhite,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                     }
                 }
                 Row(

@@ -1,6 +1,7 @@
 package dev.cameramatch.app
 
 import android.Manifest
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -52,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -87,6 +89,9 @@ class MainActivity : ComponentActivity() {
                 getPreferences(MODE_PRIVATE).edit().putBoolean("camera_permission_answered", true).apply()
                 refreshCameraPermission()
             }
+            LaunchedEffect(Unit) {
+                VisionRuntime.prewarm(this@MainActivity)
+            }
             AltRealityMenuTheme {
                 GameShell(
                     activity = this,
@@ -107,6 +112,13 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         refreshCameraPermission()
         hideStatusBar()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            VisionRuntime.release()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -474,7 +486,10 @@ private fun HowToPlayScreen(onBack: () -> Unit, onPlay: () -> Unit) {
         title = stringResource(R.string.how_to_play),
         onBack = onBack,
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
             val wide = maxWidth >= 560.dp
             val imageHeight = if (wide) 88.dp else 120.dp
             val cards: @Composable (Modifier) -> Unit = { m ->

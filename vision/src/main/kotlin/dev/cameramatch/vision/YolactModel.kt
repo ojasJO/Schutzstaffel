@@ -25,10 +25,10 @@ interface FrameObserver : AutoCloseable {
 class YolactModel private constructor(
     private val interpreter: Interpreter,
     private val gpu: GpuDelegate?,
+    val backend: String,
     private val allowNativePacking: Boolean,
     private val geometry: YolactGeometry,
 ) : FrameObserver {
-    val backend = if (gpu == null) "CPU" else "GPU"
     val inputSize = "${geometry.width}x${geometry.height}"
     private val input = allocate(geometry.width * geometry.height * 3)
     private val boxes = allocate(geometry.anchors * 4 * Float.SIZE_BYTES)
@@ -173,6 +173,7 @@ class YolactModel private constructor(
     }
 
     companion object {
+        private val NnApiQualifiedModels = emptySet<String>()
         private val GpuQualifiedModels = setOf("SM-M556B", "CPH2491")
         private const val ModelPath = "models/yolact-edge.tflite"
         private const val ModelDigest = "da7fa76f1b4a510581b9c7e99217f2fb751dd2c99cc540e2831d63cd02a123e4"
@@ -202,30 +203,48 @@ class YolactModel private constructor(
         private fun load(bytes: ByteArray, geometry: YolactGeometry, allowNativePacking: Boolean): YolactModel {
             val model = allocate(bytes.size).apply { put(bytes); rewind() }
             // Only opt in the device profiles measured against the desktop reference.
-            if (Build.VERSION.SDK_INT == 36 && Build.MODEL in GpuQualifiedModels) {
+            if (Build.VERSION.SDK_INT == 36 && Build.MODEL in NnApiQualifiedModels) {
                 try {
-                    return warm(model, GpuDelegate(), allowNativePacking, geometry)
+                    return warm(model, gpu = null, useNnApi = true, allowNativePacking, geometry)
                 } catch (_: RuntimeException) {
                     model.rewind()
                 } catch (_: LinkageError) {
                     model.rewind()
                 }
             }
-            return warm(model, null, allowNativePacking, geometry)
+            if (Build.VERSION.SDK_INT == 36 && Build.MODEL in GpuQualifiedModels) {
+                try {
+                    return warm(model, GpuDelegate(), useNnApi = false, allowNativePacking, geometry)
+                } catch (_: RuntimeException) {
+                    model.rewind()
+                } catch (_: LinkageError) {
+                    model.rewind()
+                }
+            }
+            return warm(model, gpu = null, useNnApi = false, allowNativePacking, geometry)
         }
 
         private fun warm(
             model: ByteBuffer,
             gpu: GpuDelegate?,
+            useNnApi: Boolean,
             allowNativePacking: Boolean,
             geometry: YolactGeometry,
         ): YolactModel {
             var runtime: Interpreter? = null
             try {
-                val options = Interpreter.Options().setNumThreads(if (gpu == null) 2 else 4).setUseXNNPACK(true)
+                val options = Interpreter.Options()
+                    .setNumThreads(if (gpu == null && !useNnApi) 2 else 4)
+                    .setUseXNNPACK(true)
+                if (useNnApi) options.setUseNNAPI(true)
                 if (gpu != null) options.addDelegate(gpu)
                 runtime = Interpreter(model, options)
-                return YolactModel(runtime, gpu, allowNativePacking, geometry).apply {
+                val backend = when {
+                    useNnApi -> "NNAPI"
+                    gpu != null -> "GPU"
+                    else -> "CPU"
+                }
+                return YolactModel(runtime, gpu, backend, allowNativePacking, geometry).apply {
                     repeat(input.capacity()) { input.put(quantized[114]) }
                     input.rewind()
                     interpreter.runForMultipleInputsOutputs(inputs, outputs)

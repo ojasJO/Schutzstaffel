@@ -13,6 +13,14 @@ android {
     defaultConfig {
         minSdk = libs.versions.minSdk.get().toInt()
         consumerProguardFiles("consumer-rules.pro")
+        val ncnnDir = (project.findProperty("ncnnAndroidDir") as String?) ?: System.getenv("NCNN_ANDROID_DIR")
+        if (!ncnnDir.isNullOrBlank()) {
+            externalNativeBuild {
+                cmake {
+                    arguments += "-DNCNN_ANDROID_DIR=$ncnnDir"
+                }
+            }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

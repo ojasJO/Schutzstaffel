@@ -4,10 +4,14 @@ import android.app.Activity
 import android.content.Context
 import androidx.core.content.edit
 import dev.cameramatch.vision.YolactModel
+import dev.cameramatch.vision.YoloBackend
+import dev.cameramatch.vision.YoloNcnnModel
+import dev.cameramatch.vision.YoloSegModel
 
 /** Oldest camera result that a match accepts for the crosshair, readiness and calibration. */
 internal const val LiveFrameNanos = 100_000_000L
 internal const val DelayedFrameNanos = 500_000_000L
+internal const val YoloCandidateFileName = "yolo26n-seg-320_float32.tflite"
 
 /**
  * Input size under evaluation, or null for the pinned model. Release builds always use the pinned model.
@@ -30,8 +34,32 @@ internal fun visionCandidate(activity: Activity): String? {
 internal fun openVisionModel(activity: Activity): YolactModel {
     if (!BuildConfig.DEBUG) return YolactModel.open(activity.assets)
     val allowNativePacking = !activity.intent.getBooleanExtra("benchmark_kotlin_yuv", false)
-    val size = visionCandidate(activity) ?: return YolactModel.open(activity.assets, allowNativePacking)
+    val size = visionCandidate(activity)
+    return openVisionModel(activity.applicationContext, allowNativePacking, size)
+}
+
+internal fun openVisionModel(
+    context: Context,
+    allowNativePacking: Boolean = true,
+    candidateSize: String? = null,
+): YolactModel {
+    if (!BuildConfig.DEBUG) return YolactModel.open(context.assets)
+    val size = candidateSize ?: return YolactModel.open(context.assets, allowNativePacking)
     val (width, height) = requireNotNull(VisionSizePattern.matchEntire(size)) { "Use WIDTHxHEIGHT" }.destructured
-    val bytes = activity.filesDir.resolve("yolact-edge-$size.tflite").readBytes()
+    val bytes = context.filesDir.resolve("yolact-edge-$size.tflite").readBytes()
     return YolactModel.openCandidate(bytes, width.toInt(), height.toInt(), allowNativePacking)
+}
+
+internal fun hasYoloCandidate(context: Context): Boolean =
+    BuildConfig.DEBUG && (YoloNcnnModel.isAvailable || context.filesDir.resolve(YoloCandidateFileName).let { it.exists() && it.isFile })
+
+internal fun openYoloCandidate(context: Context, allowNativePacking: Boolean = true): YoloSegModel {
+    check(BuildConfig.DEBUG) { "YOLO candidate is debug-only" }
+    val file = context.filesDir.resolve(YoloCandidateFileName)
+    return YoloSegModel.openFile(
+        file = file,
+        requestedBackend = YoloBackend.CPU,
+        threads = 2,
+        allowNativePacking = allowNativePacking,
+    )
 }

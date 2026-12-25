@@ -385,9 +385,13 @@ class CameraSession @MainThread constructor(
             check(Looper.myLooper() == Looper.getMainLooper()) { "CameraSession requires the main thread" }
         }
 
-        fun resolution(width: Int, height: Int): ResolutionSelector = ResolutionSelector.Builder()
+        fun resolution(
+            width: Int,
+            height: Int,
+            fallbackRule: Int = ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+        ): ResolutionSelector = ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
-            .setResolutionStrategy(ResolutionStrategy(Size(width, height), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+            .setResolutionStrategy(ResolutionStrategy(Size(width, height), fallbackRule))
             .build()
     }
 }
