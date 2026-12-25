@@ -167,8 +167,6 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                     volume = settings.volume,
                     haptics = settings.haptics,
                     shot = practiceShot,
-                    weaponStyle = settings.weaponStyle,
-                    soundPack = settings.soundPack,
                 )
             }
             Canvas(Modifier.fillMaxSize()) {

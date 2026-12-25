@@ -267,8 +267,6 @@ internal fun MatchScreen(
                         damage = if (client.damageEvent?.targetSlot == own.slot) client.hitEventId else 0L,
                         reloadEnd = if (reloading) now + (own.reloadUntilMs - authorityNow) else 0L,
                         alive = own.health > 0,
-                        weaponStyle = settings.weaponStyle,
-                        soundPack = settings.soundPack,
                     )
                 }
                 RoundHud(
