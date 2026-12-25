@@ -61,6 +61,7 @@ internal object VisionRuntime {
         executor.execute {
             runCatching { getOrOpen(appContext, allowNativePacking, candidateSize) }
                 .onFailure {
+                    android.util.Log.e("VisionRuntime", "Prewarm failed", it)
                     synchronized(this) { warmScheduled = false }
                 }
         }
@@ -78,6 +79,7 @@ internal object VisionRuntime {
         executor.execute {
             val result = runCatching { getOrOpen(appContext, allowNativePacking, candidateSize) }
             if (result.isFailure) {
+                android.util.Log.e("VisionRuntime", "ensureReady failed", result.exceptionOrNull())
                 synchronized(this) { warmScheduled = false }
             }
             mainHandler.post { onResult(result) }
