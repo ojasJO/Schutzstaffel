@@ -11,6 +11,22 @@ from zipfile import ZipFile
 from import_yolact import ASSETS, NOTICES, validate
 
 
+ROOT = Path(__file__).resolve().parents[1]
+MEDIA = (".glb", ".ogg", ".wav")
+
+
+def known_media():
+    """Checksums of the repository's models and sounds. Each one must be named in the notices."""
+    notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    known = {}
+    for path in (ROOT / "presentation/src/main").rglob("*"):
+        if path.suffix in MEDIA:
+            if f"`{path.name}`" not in notices and f"`{path.stem}`" not in notices:
+                raise ValueError(f"{path.name} has no entry in THIRD_PARTY_NOTICES.md")
+            known[hashlib.sha256(path.read_bytes()).hexdigest()] = path.name
+    return known
+
+
 def audit(apk, aapt):
     manifest = subprocess.check_output([aapt, "dump", "badging", apk], encoding="utf-8")
     if "package: name='dev.cameramatch.app'" not in manifest or "targetSdkVersion:'36'" not in manifest:
@@ -34,6 +50,12 @@ def audit(apk, aapt):
         validate(archive.read(prefix + model), int(props["bytes"]), props["sha256"], model)
         for _, name, size, digest in NOTICES:
             validate(archive.read(prefix + name), size, digest, name)
+
+        # Release builds may shorten resource names, so compare contents.
+        media = known_media()
+        for name in names:
+            if name.lower().endswith(MEDIA) and hashlib.sha256(archive.read(name)).hexdigest() not in media:
+                raise ValueError(f"{name} is not one of the repository's models or sounds")
 
         dex_count = 0
         for name in names:

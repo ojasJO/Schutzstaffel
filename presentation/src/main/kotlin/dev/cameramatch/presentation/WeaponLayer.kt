@@ -8,17 +8,22 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 
 /** A screen-relative layer between CameraX and the HUD. All times are local elapsed milliseconds. */
 @Composable
 fun WeaponLayer(
     modifier: Modifier,
+    gun: Gun,
     mirrored: Boolean,
     reducedMotion: Boolean,
     volume: Float,
@@ -31,12 +36,15 @@ fun WeaponLayer(
 ) {
     val context = LocalContext.current
     val host = LocalView.current
-    val signals = Signals(shot, hit, damage, alive && reloadEnd > 0)
+    val signals = Signals(shot, hit, damage, alive)
     // Seed from the current snapshot so reconnects and recreated surfaces do not replay old effects.
     val playback = remember { Playback(signals) }
-    DisposableEffect(context) {
-        val audio = Audio(context.applicationContext)
+    val currentVolume by rememberUpdatedState(volume)
+    val currentEnd by rememberUpdatedState(reloadEnd)
+    DisposableEffect(context, gun) {
+        val audio = Audio(context.applicationContext, gun)
         playback.audio = audio
+        audio.play(gun.draw, currentVolume)
         onDispose {
             playback.audio = null
             audio.release()
@@ -44,7 +52,15 @@ fun WeaponLayer(
     }
     SideEffect {
         playback.update(signals) { cue ->
-            playback.audio?.play(cue, volume)
+            playback.audio?.play(
+                when (cue) {
+                    Cue.FIRE -> gun.fire
+                    Cue.HIT -> R.raw.confirm
+                    Cue.DAMAGE -> R.raw.impact
+                    Cue.DRAW -> gun.draw
+                },
+                volume,
+            )
             if (haptics && (cue == Cue.FIRE || cue == Cue.DAMAGE)) {
                 host.performHapticFeedback(
                     if (cue == Cue.FIRE) HapticFeedbackConstants.CLOCK_TICK else HapticFeedbackConstants.LONG_PRESS
@@ -52,11 +68,21 @@ fun WeaponLayer(
             }
         }
     }
+    // Leaving the reload, by death, reconnecting or finishing it, cancels the sounds that remain.
+    LaunchedEffect(gun, alive && reloadEnd > 0) {
+        if (!alive || currentEnd <= 0) return@LaunchedEffect
+        val start = SystemClock.elapsedRealtime()
+        for (sound in gun.reloadSounds(currentEnd, start)) {
+            delay(start + sound.atMs - SystemClock.elapsedRealtime())
+            playback.audio?.play(sound.sample, currentVolume)
+        }
+    }
     AndroidView(
         factory = { Projector(it) },
         modifier = modifier,
         update = { projector ->
             projector.visibility = if (alive) View.VISIBLE else View.INVISIBLE
+            projector.gun = gun
             projector.active = alive
             projector.left = mirrored
             projector.motion = !reducedMotion
@@ -69,8 +95,8 @@ fun WeaponLayer(
     )
 }
 
-internal enum class Cue { FIRE, HIT, DAMAGE, RELOAD }
-internal data class Signals(val shot: Long, val hit: Long, val damage: Long, val reloading: Boolean)
+internal enum class Cue { FIRE, HIT, DAMAGE, DRAW }
+internal data class Signals(val shot: Long, val hit: Long, val damage: Long, val alive: Boolean)
 
 internal class Playback(private var previous: Signals) {
     var audio: Audio? = null
@@ -79,25 +105,39 @@ internal class Playback(private var previous: Signals) {
         if (current.shot > previous.shot) play(Cue.FIRE)
         if (current.hit > previous.hit) play(Cue.HIT)
         if (current.damage > previous.damage) play(Cue.DAMAGE)
-        if (current.reloading && !previous.reloading) play(Cue.RELOAD)
+        if (current.alive && !previous.alive) play(Cue.DRAW)
         previous = current
     }
 }
 
-internal class Audio(context: Context) {
-    private val pool = SoundPool.Builder().setMaxStreams(5).setAudioAttributes(
+internal class Audio(context: Context, gun: Gun) {
+    private val pool = SoundPool.Builder().setMaxStreams(8).setAudioAttributes(
         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
     ).build()
-    private val samples = mapOf(
-        Cue.FIRE to pool.load(context, R.raw.pulse, 1),
-        Cue.HIT to pool.load(context, R.raw.confirm, 1),
-        Cue.DAMAGE to pool.load(context, R.raw.impact, 1),
-        Cue.RELOAD to pool.load(context, R.raw.slide, 1),
-    )
+    private val loaded = mutableSetOf<Int>()
+    private val drawSample = gun.draw
+    private var waitingDraw = 0f
+    private val samples: Map<Int, Int>
 
-    fun play(cue: Cue, volume: Float) {
-        if (volume > 0f) pool.play(samples.getValue(cue), volume, volume, 1, 0, 1f)
+    init {
+        val sounds = listOf(gun.fire, gun.draw, R.raw.confirm, R.raw.impact) + gun.reload.map { it.sample }
+        samples = sounds.distinct().associateWith { pool.load(context, it, 1) }
+        pool.setOnLoadCompleteListener { _, id, status ->
+            if (status == 0) loaded += id
+            // The gun appears while its sounds load. Play the draw sound late, but never a late shot.
+            if (id == samples[drawSample]) {
+                if (waitingDraw > 0f) play(drawSample, waitingDraw)
+                waitingDraw = 0f
+            }
+        }
+    }
+
+    fun play(sample: Int, volume: Float) {
+        val id = samples.getValue(sample)
+        if (id !in loaded) {
+            if (sample == drawSample) waitingDraw = volume
+        } else if (volume > 0f) pool.play(id, volume, volume, 1, 0, 1f)
     }
 
     fun release() = pool.release()

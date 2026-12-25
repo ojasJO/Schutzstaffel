@@ -38,7 +38,9 @@ import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.cameramatch.presentation.Gun
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -50,13 +52,19 @@ private val mirroredKey = booleanPreferencesKey("mirrored")
 private val motionKey = booleanPreferencesKey("reduced_motion")
 private val hapticKey = booleanPreferencesKey("haptic")
 private val volumeKey = floatPreferencesKey("volume")
+private val gunKey = stringPreferencesKey("gun")
 
 internal data class GameSettings(
     val mirrored: Boolean = false,
     val reducedMotion: Boolean = false,
     val haptics: Boolean = false,
     val volume: Float = 0.65f,
+    val gun: Gun = Gun.RIFLE,
 )
+
+internal suspend fun saveGun(context: Context, gun: Gun) {
+    context.gameSettings.edit { it[gunKey] = gun.name }
+}
 
 @Composable
 internal fun gameSettings(context: Context): GameSettings {
@@ -67,6 +75,7 @@ internal fun gameSettings(context: Context): GameSettings {
                 it[motionKey] ?: false,
                 it[hapticKey] ?: false,
                 (it[volumeKey] ?: 0.65f).coerceIn(0f, 1f),
+                Gun.saved(it[gunKey]),
             )
         }.catch { if (it is IOException) emit(GameSettings()) else throw it }
     }

@@ -257,6 +257,7 @@ internal fun MatchScreen(
                 if (showCamera && !state.hasPausedAtMs() && client.connected) {
                     WeaponLayer(
                         modifier = Modifier.fillMaxSize(),
+                        gun = settings.gun,
                         mirrored = settings.mirrored,
                         reducedMotion = settings.reducedMotion || reduceEffects,
                         volume = settings.volume,

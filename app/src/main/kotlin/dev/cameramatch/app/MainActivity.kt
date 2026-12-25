@@ -141,6 +141,7 @@ private enum class Route(val label: Int) {
     Home(R.string.app_name),
     Local(R.string.play_together),
     Guide(R.string.how_to_play),
+    Guns(R.string.guns),
     Settings(R.string.settings),
     CameraCheck(R.string.camera_check),
     MockMatch(R.string.app_name),
@@ -202,6 +203,13 @@ private fun GameShell(
                         onBack = goHome,
                         onPlay = { route = Route.Local },
                     )
+                    Route.Guns -> SubScreenFrame(
+                        title = stringResource(R.string.gun_collection),
+                        subtitle = stringResource(R.string.gun_collection_note),
+                        onBack = goHome,
+                    ) {
+                        GunPanel(activity)
+                    }
                     Route.Settings -> SubScreenFrame(
                         title = stringResource(R.string.settings),
                         subtitle = "Tune controls, motion, and sound for your device.",
@@ -325,6 +333,7 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
                 FlowRow {
                     SecondaryHomeLink(stringResource(R.string.menu_practice)) { open(Route.CameraCheck) }
                     SecondaryHomeLink(stringResource(R.string.how_to_play)) { open(Route.Guide) }
+                    SecondaryHomeLink(stringResource(R.string.guns)) { open(Route.Guns) }
                     SecondaryHomeLink(stringResource(R.string.settings)) { open(Route.Settings) }
                 }
             }
@@ -336,6 +345,7 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LeanHomeButton(stringResource(R.string.how_to_play)) { open(Route.Guide) }
+                LeanHomeButton(stringResource(R.string.guns)) { open(Route.Guns) }
                 LeanHomeButton(stringResource(R.string.settings)) { open(Route.Settings) }
             }
             Surface(
