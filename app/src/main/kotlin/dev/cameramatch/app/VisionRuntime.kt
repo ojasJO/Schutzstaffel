@@ -4,8 +4,9 @@ import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import dev.cameramatch.vision.FrameObserver
 import dev.cameramatch.vision.YolactModel
-import dev.cameramatch.vision.YoloSegModel
+import dev.cameramatch.vision.YoloNcnnModel
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -25,7 +26,7 @@ internal object VisionRuntime {
     @Volatile
     private var model: YolactModel? = null
     @Volatile
-    private var debugYolo: YoloSegModel? = null
+    private var debugYolo: FrameObserver? = null
     private var warmScheduled = false
 
     /** Only call from [executor]. Opens via the verified contract or returns the warm instance. */
@@ -83,8 +84,8 @@ internal object VisionRuntime {
         }
     }
 
-    /** Opens or reuses the debug-only external YOLO26n-seg model on [executor] and delivers on main. */
-    fun openYoloDebug(context: Context, onResult: (Result<YoloSegModel>) -> Unit) {
+    /** Opens or reuses the debug-only YOLO26n-seg model (NCNN FP16 if built in, else external LiteRT). */
+    fun openYoloDebug(context: Context, onResult: (Result<FrameObserver>) -> Unit) {
         if (!BuildConfig.DEBUG) {
             mainHandler.post { onResult(Result.failure(IllegalStateException("YOLO candidate is debug-only"))) }
             return
@@ -95,7 +96,15 @@ internal object VisionRuntime {
         } else true
         executor.execute {
             val result = runCatching {
-                debugYolo ?: openYoloCandidate(appContext, allowNativePacking).also { debugYolo = it }
+                debugYolo ?: run {
+                    val opened: FrameObserver = if (YoloNcnnModel.isAvailable) {
+                        YoloNcnnModel.open(appContext.assets, threads = 4, allowNativePacking = allowNativePacking)
+                    } else {
+                        openYoloCandidate(appContext, allowNativePacking)
+                    }
+                    debugYolo = opened
+                    opened
+                }
             }
             mainHandler.post { onResult(result) }
         }

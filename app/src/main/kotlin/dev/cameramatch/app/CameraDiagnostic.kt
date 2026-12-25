@@ -43,6 +43,7 @@ import dev.cameramatch.vision.LocalObservation
 import dev.cameramatch.vision.Point
 import dev.cameramatch.vision.ReticleResult
 import dev.cameramatch.vision.YolactModel
+import dev.cameramatch.vision.YoloNcnnModel
 import dev.cameramatch.vision.YoloSegModel
 import dev.cameramatch.vision.assessReticle
 import java.util.concurrent.atomic.AtomicBoolean
@@ -86,11 +87,13 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
             val output = engine?.observe(frame)
             if (output != null) {
                 val modelLabel = when (engine) {
+                    is YoloNcnnModel -> "YOLO320/${engine.backend}"
                     is YoloSegModel -> "YOLO320/${engine.backend}"
                     is YolactModel -> "YOLACT/${engine.backend}"
                     else -> "UNKNOWN"
                 }
                 val inputSize = when (engine) {
+                    is YoloNcnnModel -> engine.inputSize
                     is YoloSegModel -> engine.inputSize
                     is YolactModel -> engine.inputSize
                     else -> "?"

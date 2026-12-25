@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.core.content.edit
 import dev.cameramatch.vision.YolactModel
 import dev.cameramatch.vision.YoloBackend
+import dev.cameramatch.vision.YoloNcnnModel
 import dev.cameramatch.vision.YoloSegModel
 
 /** Oldest camera result that a match accepts for the crosshair, readiness and calibration. */
@@ -50,7 +51,7 @@ internal fun openVisionModel(
 }
 
 internal fun hasYoloCandidate(context: Context): Boolean =
-    BuildConfig.DEBUG && context.filesDir.resolve(YoloCandidateFileName).let { it.exists() && it.isFile }
+    BuildConfig.DEBUG && (YoloNcnnModel.isAvailable || context.filesDir.resolve(YoloCandidateFileName).let { it.exists() && it.isFile })
 
 internal fun openYoloCandidate(context: Context, allowNativePacking: Boolean = true): YoloSegModel {
     check(BuildConfig.DEBUG) { "YOLO candidate is debug-only" }
