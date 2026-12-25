@@ -3,6 +3,7 @@ package dev.cameramatch.app
 import android.app.Activity
 import android.content.Context
 import androidx.core.content.edit
+import dev.cameramatch.vision.FrameObserver
 import dev.cameramatch.vision.YolactModel
 import dev.cameramatch.vision.YoloBackend
 import dev.cameramatch.vision.YoloNcnnModel
@@ -29,6 +30,22 @@ internal fun visionCandidate(activity: Activity): String? {
         ?.takeIf { it == "pinned" || VisionSizePattern.matches(it) }
         ?.let { saved.edit { putString("size", it) } }
     return saved.getString("size", null)?.takeIf { it != "pinned" && VisionSizePattern.matches(it) }
+}
+
+/**
+ * Opens the primary on-device vision model shared by both Practice and live matches.
+ * Uses checksum-verified NCNN FP16 CPU (YOLO26n-seg 320, ~16 ms p50 on CPH2491) when built in,
+ * falling back cleanly to checksum-verified YOLACT-Edge LiteRT when NCNN is unavailable.
+ */
+internal fun openPrimaryVisionModel(
+    context: Context,
+    allowNativePacking: Boolean = true,
+    candidateSize: String? = null,
+): FrameObserver {
+    if (candidateSize == null && YoloNcnnModel.isAvailable) {
+        return YoloNcnnModel.open(context.assets, threads = 4, allowNativePacking = allowNativePacking)
+    }
+    return openVisionModel(context, allowNativePacking, candidateSize)
 }
 
 internal fun openVisionModel(activity: Activity): YolactModel {

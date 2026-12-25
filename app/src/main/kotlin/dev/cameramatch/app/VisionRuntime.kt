@@ -24,7 +24,7 @@ internal object VisionRuntime {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
-    private var model: YolactModel? = null
+    private var model: FrameObserver? = null
     @Volatile
     private var debugYolo: FrameObserver? = null
     private var warmScheduled = false
@@ -34,16 +34,16 @@ internal object VisionRuntime {
         context: Context,
         allowNativePacking: Boolean = true,
         candidateSize: String? = null,
-    ): YolactModel {
+    ): FrameObserver {
         model?.let { return it }
         val appContext = context.applicationContext
-        val opened = openVisionModel(appContext, allowNativePacking, candidateSize)
+        val opened = openPrimaryVisionModel(appContext, allowNativePacking, candidateSize)
         model = opened
         return opened
     }
 
     /** Returns the already-warmed model if available, without blocking or opening. */
-    fun current(): YolactModel? = model
+    fun current(): FrameObserver? = model
 
     /** Starts background pre-warming once after the first UI frame renders. */
     fun prewarm(context: Context) {
@@ -67,7 +67,7 @@ internal object VisionRuntime {
     }
 
     /** Ensures the model is opened on [executor] and delivers the result on the main thread. */
-    fun ensureReady(context: Context, onResult: (Result<YolactModel>) -> Unit) {
+    fun ensureReady(context: Context, onResult: (Result<FrameObserver>) -> Unit) {
         val appContext = context.applicationContext
         val allowNativePacking = if (BuildConfig.DEBUG && context is Activity) {
             !context.intent.getBooleanExtra("benchmark_kotlin_yuv", false)

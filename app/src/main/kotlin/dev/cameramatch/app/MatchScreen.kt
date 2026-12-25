@@ -65,7 +65,7 @@ import dev.cameramatch.vision.ObservationRing
 import dev.cameramatch.vision.Point
 import dev.cameramatch.vision.ReticleResult
 import dev.cameramatch.vision.TorsoView
-import dev.cameramatch.vision.YolactModel
+import dev.cameramatch.vision.FrameObserver
 import dev.cameramatch.vision.assessGroupReticle
 import dev.cameramatch.vision.assessReticle
 import java.util.concurrent.Executors
@@ -103,7 +103,7 @@ internal fun MatchScreen(
     var cameraSession by remember { mutableStateOf<CameraSession?>(null) }
     var lastAnalysis by remember { mutableStateOf<MatchAnalysis?>(null) }
     val frames = remember { ObservationRing() }
-    val delayedHits = remember(activity) { visionCandidate(activity) != null }
+    val delayedHits = true
     val maxFrameAge = if (delayedHits) DelayedFrameNanos else LiveFrameNanos
     var lastFreshMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -1368,7 +1368,7 @@ private fun MatchCamera(
     DisposableEffect(preview) {
         var disposed = false
         val worker = VisionRuntime.executor
-        val model = AtomicReference<YolactModel>(VisionRuntime.current())
+        val model = AtomicReference<FrameObserver>(VisionRuntime.current())
         lateinit var session: CameraSession
         session = CameraSession(preview, activity, { status ->
             if (status is CameraStatus.Failed && !disposed) activity.mainExecutor.execute {
