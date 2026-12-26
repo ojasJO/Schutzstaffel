@@ -32,6 +32,7 @@ data class PlayerState(
     val deaths: Int = 0,
     val acceptedShots: Int = 0,
     val confirmedHits: Int = 0,
+    val weapon: WeaponSpec = WeaponSpec.RIFLE,
 )
 
 data class RoomState(
@@ -88,6 +89,7 @@ sealed interface Command {
     data object Rematch : Command
     data class Shot(val shooterLifeId: Long, val target: Target? = null) : Command
     data class Reload(val shooterLifeId: Long) : Command
+    data class SelectWeapon(val weapon: WeaponSpec) : Command
 }
 
 data class Target(val slot: Int, val lifeId: Long)

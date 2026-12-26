@@ -37,10 +37,24 @@ internal fun Rules.core(): dev.cameramatch.core.Rules? {
 
 private fun Phase.wire(): RoomPhase = RoomPhase.valueOf("ROOM_PHASE_$name")
 
+internal fun WeaponType.core(): dev.cameramatch.core.WeaponSpec? = when (this) {
+    WeaponType.WEAPON_TYPE_RIFLE -> dev.cameramatch.core.WeaponSpec.RIFLE
+    WeaponType.WEAPON_TYPE_SMG -> dev.cameramatch.core.WeaponSpec.SMG
+    WeaponType.WEAPON_TYPE_PISTOL -> dev.cameramatch.core.WeaponSpec.PISTOL
+    WeaponType.WEAPON_TYPE_REVOLVER -> dev.cameramatch.core.WeaponSpec.REVOLVER
+    WeaponType.WEAPON_TYPE_SHOTGUN -> dev.cameramatch.core.WeaponSpec.SHOTGUN
+    WeaponType.WEAPON_TYPE_SNIPER -> dev.cameramatch.core.WeaponSpec.SNIPER
+    WeaponType.WEAPON_TYPE_PROJECTOR -> dev.cameramatch.core.WeaponSpec.PROJECTOR
+    WeaponType.WEAPON_TYPE_UNSPECIFIED, WeaponType.UNRECOGNIZED -> null
+}
+
+private fun dev.cameramatch.core.WeaponSpec.wire(): WeaponType = WeaponType.valueOf("WEAPON_TYPE_$name")
+
 private fun dev.cameramatch.core.PlayerState.wire(): PlayerState = PlayerState.newBuilder()
     .setSlot(slot).setLifeId(lifeId).setHealth(hp).setAmmo(ammo).setNextFireAtMs(nextFireAt)
     .setConnected(connected).setReady(ready).setEliminations(eliminations).setDeaths(deaths)
     .setAcceptedShots(acceptedShots).setConfirmedHits(confirmedHits).setDeparted(departed).setCalibrated(calibrated)
+    .setWeapon(weapon.wire())
     .also { builder ->
         team?.let(builder::setTeam)
         reloadUntil?.let(builder::setReloadUntilMs)

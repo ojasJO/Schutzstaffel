@@ -33,6 +33,8 @@ fun WeaponLayer(
     damage: Long = 0,
     reloadEnd: Long = 0,
     alive: Boolean = true,
+    range: RangeScene? = null,
+    reloadDurationMs: Long = RELOAD_MS,
 ) {
     val context = LocalContext.current
     val host = LocalView.current
@@ -69,16 +71,16 @@ fun WeaponLayer(
         }
     }
     // Leaving the reload, by death, reconnecting or finishing it, cancels the sounds that remain.
-    LaunchedEffect(gun, alive && reloadEnd > 0) {
+    LaunchedEffect(gun, alive && reloadEnd > 0, reloadDurationMs) {
         if (!alive || currentEnd <= 0) return@LaunchedEffect
         val start = SystemClock.elapsedRealtime()
-        for (sound in gun.reloadSounds(currentEnd, start)) {
+        for (sound in gun.reloadSounds(currentEnd, start, reloadDurationMs)) {
             delay(start + sound.atMs - SystemClock.elapsedRealtime())
             playback.audio?.play(sound.sample, currentVolume)
         }
     }
     AndroidView(
-        factory = { Projector(it) },
+        factory = { Projector(it, opaque = range != null) },
         modifier = modifier,
         update = { projector ->
             projector.visibility = if (alive) View.VISIBLE else View.INVISIBLE
@@ -87,6 +89,8 @@ fun WeaponLayer(
             projector.left = mirrored
             projector.motion = !reducedMotion
             projector.reloadEnd = reloadEnd
+            projector.reloadDurationMs = reloadDurationMs
+            projector.range = range
             if (projector.shot != shot) {
                 if (projector.shot != null) projector.fired = SystemClock.elapsedRealtime()
                 projector.shot = shot

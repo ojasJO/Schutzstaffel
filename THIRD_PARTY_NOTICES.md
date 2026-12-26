@@ -1,6 +1,6 @@
 # Third-party game assets
 
-This file covers the borrowed gun models and sounds. The camera model's notices are in [the model assets](vision/src/main/assets/models), and [DELIVERY.md](DELIVERY.md#dependency-notices) lists the libraries.
+This file covers the borrowed gun models, range assets, and sounds. The camera model's notices are in [the model assets](vision/src/main/assets/models), and [DELIVERY.md](DELIVERY.md#dependency-notices) lists the libraries.
 
 Every asset below is under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), which allows changes, redistribution and commercial use and does not require credit. The authors are credited anyway. Each licence was checked on the linked source page on 25 December 2026.
 
@@ -22,6 +22,17 @@ Every asset below is under [CC0 1.0](https://creativecommons.org/publicdomain/ze
 Changes: converted from FBX to GLB with [FBX2glTF 0.13.1](https://github.com/godotengine/FBX2glTF/releases/tag/v0.13.1), split into rigid parts, scaled and positioned for the game camera, and recoloured to match the author's preview picture. The author's fire and reload movements were retimed to the game's 200 ms shot interval and 2 second reload. The movement of the whole gun during a reload, the rifle clip's approach and the loose shotgun shells were added.
 
 `projector.glb` is this project's own work, made by `presentation/tools/generate_projector.py`.
+
+## Virtual range
+
+| File | Source pack |
+|---|---|
+| `training_bay.glb` (`presentation/src/main/assets/environments`) | [Ultimate Modular Sci-Fi Pack](https://quaternius.com/packs/ultimatemodularscifi.html) by Quaternius |
+| `eye_drone.glb` (`presentation/src/main/assets/targets`) | [Sci-Fi Essentials Kit](https://quaternius.itch.io/sci-fi-essentials-kit) (Standard edition) by Quaternius |
+
+The Training Bay uses selected walls, floor and roof tiles, and columns from Quaternius's [Ultimate Modular Sci-Fi Pack](https://quaternius.com/packs/ultimatemodularscifi.html), under CC0 1.0. The Eye Drone model, base-color texture, and Idle and Hit animations come from the free Standard edition of Quaternius's [Sci-Fi Essentials Kit](https://quaternius.itch.io/sci-fi-essentials-kit), also under CC0 1.0.
+
+[`presentation/tools/import_range.py`](presentation/tools/import_range.py) rebuilds the two GLBs from the two extracted pack folders using Python and Pillow. It assembles the room into one vertex-colored mesh with baked face shading and embeds a 1024-pixel version of the drone's base-color texture.
 
 ## Gun sounds
 

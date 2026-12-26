@@ -61,8 +61,8 @@ enum class Gun(
     internal val asset get() = "guns/${name.lowercase()}.glb"
 
     /** Sounds left in a reload that finishes at [reloadEnd], as delays from [now]. A late joiner hears only the rest. */
-    internal fun reloadSounds(reloadEnd: Long, now: Long) = reload.mapNotNull {
-        val wait = reloadEnd - RELOAD_MS + it.atMs - now
+    internal fun reloadSounds(reloadEnd: Long, now: Long, durationMs: Long = RELOAD_MS) = reload.mapNotNull {
+        val wait = reloadEnd - durationMs + it.atMs * durationMs / RELOAD_MS - now
         if (wait < -100) null else ReloadSound(wait.coerceAtLeast(0), it.sample)
     }
 
