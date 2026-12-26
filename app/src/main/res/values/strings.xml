@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ALT REALITY</string>
-    <string name="game_tagline">Touch Grass Without Going AFK</string>
+    <string name="game_tagline">Touch grass without going AFK</string>
+    <string name="brand_slogan">LOCALLY HOSTILE</string>
     <string name="step_gather">Gather in one room</string>
     <string name="step_aim">Aim with your camera</string>
     <string name="step_hit">Hit what you can see</string>

@@ -334,7 +334,7 @@ internal fun HudPill(
     padding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
     content: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(999.dp)
+    val shape = RoundedCornerShape(6.dp)
     Box(
         modifier = modifier
             .clip(shape)
@@ -527,3 +527,21 @@ internal fun FireReticleIcon(color: Color = AltPalette.WarmOffWhite, size: Dp = 
         drawLine(color, Offset(center.x, center.y + r * 0.6f), Offset(center.x, center.y + outer), s, StrokeCap.Round)
     }
 }
+
+@Composable
+internal fun SettingsLineIcon(color: Color, size: Dp) {
+    Canvas(Modifier.size(size)) {
+        val stroke = 1.5.dp.toPx()
+        for ((fraction, position) in listOf(0.22f to 0.35f, 0.5f to 0.65f, 0.78f to 0.45f)) {
+            val y = this.size.height * fraction
+            val x = this.size.width * position
+            drawLine(color, Offset(this.size.width * 0.1f, y), Offset(this.size.width * 0.9f, y), stroke)
+            drawLine(color, Offset(x, y - this.size.height * 0.09f), Offset(x, y + this.size.height * 0.09f), stroke)
+        }
+    }
+}
+
+internal val TacticalActionShape = androidx.compose.foundation.shape.CutCornerShape(topEnd = 7.dp, bottomStart = 7.dp)
+internal val TacticalHeadingFont = androidx.compose.ui.text.font.FontFamily(
+    android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL),
+)

@@ -17,7 +17,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.platform.LocalView
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -172,8 +179,15 @@ private fun GameShell(
 ) {
     val settings = gameSettings(activity)
     var route by rememberSaveable { mutableStateOf(Route.Home) }
-    val goHome = { route = Route.Home }
-    val goRange = { route = Route.Range }
+    val view = LocalView.current
+    val navigate: (Route) -> Unit = { destination ->
+        if (destination != route) {
+            if (settings.haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            route = destination
+        }
+    }
+    val goHome = { navigate(Route.Home) }
+    val goRange = { navigate(Route.Range) }
     BackHandler(enabled = !showIntro && route != Route.Home) {
         if (route == Route.CameraCheck) goRange() else goHome()
     }
@@ -184,7 +198,7 @@ private fun GameShell(
     }
 
     if (route == Route.CameraCheck && cameraPermission == CameraPermission.Granted) {
-        CameraDiagnostic(activity, goRange)
+        CameraDiagnostic(activity, goHome, goRange)
         return
     }
     if (BuildConfig.DEBUG && route == Route.MockMatch) {
@@ -205,28 +219,38 @@ private fun GameShell(
     }
 
     if (route == Route.Range) {
-        GunPanel(activity, onBack = goHome, onCamera = { route = Route.CameraCheck })
+        GunPanel(activity, onBack = goHome, onCamera = { navigate(Route.CameraCheck) })
         return
     }
 
     val animMs = if (settings.reducedMotion) 0 else 220
-    Crossfade(targetState = route, animationSpec = tween(animMs), label = "route") { active ->
+    AnimatedContent(
+        targetState = route,
+        transitionSpec = {
+            val direction = if (targetState == Route.Home) -1 else 1
+            val enter = fadeIn(tween(animMs))
+            val exit = fadeOut(tween(animMs))
+            if (settings.reducedMotion) enter togetherWith exit
+            else (enter + slideInHorizontally(tween(animMs)) { it * direction / 12 }) togetherWith
+                (exit + slideOutHorizontally(tween(animMs)) { -it * direction / 12 })
+        },
+        label = "menu route",
+    ) { active ->
         MenuBackdrop(showArchitecturalArt = active == Route.Home) {
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val wide = maxWidth >= 640.dp
                 when (active) {
                     Route.Home -> HomeScreen(
                         wide = wide,
-                        open = { route = it },
+                        open = navigate,
                     )
                     Route.Guide -> HowToPlayScreen(
                         onBack = goHome,
-                        onPlay = { route = Route.Local },
+                        onPlay = { navigate(Route.Local) },
                     )
                     Route.Range -> Unit
                     Route.Settings -> SubScreenFrame(
                         title = stringResource(R.string.settings),
-                        subtitle = "Tune controls, motion, and sound for your device.",
                         onBack = goHome,
                     ) {
                         GameSettingsPanel(activity)
@@ -321,7 +345,7 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
                 Text(
                     stringResource(R.string.app_name),
                     style = if (wide) {
-                        MaterialTheme.typography.displayMedium.copy(fontSize = 40.sp, lineHeight = 38.sp)
+                        MaterialTheme.typography.displayMedium.copy(fontFamily = TacticalHeadingFont, fontSize = 48.sp, lineHeight = 46.sp)
                     } else {
                         MaterialTheme.typography.headlineLarge
                     },
@@ -336,18 +360,21 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                HomeStepRow(icon = { RoomStepIcon(size = 15.dp) }, text = stringResource(R.string.step_gather))
-                HomeStepRow(icon = { AimStepIcon(size = 15.dp) }, text = stringResource(R.string.step_aim))
-                HomeStepRow(icon = { SightStepIcon(size = 15.dp) }, text = stringResource(R.string.step_hit))
-            }
+            Text(
+                stringResource(R.string.brand_slogan),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = TacticalHeadingFont, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp,
+                ),
+                color = AltPalette.SoftBlack,
+                modifier = Modifier.padding(top = 4.dp),
+            )
 
             if (!useEdgeControls) {
                 AltPrimaryButton(stringResource(R.string.play_together), { open(Route.Local) }, Modifier.fillMaxWidth())
                 FlowRow {
-                    SecondaryHomeLink(stringResource(R.string.range)) { open(Route.Range) }
-                    SecondaryHomeLink(stringResource(R.string.how_to_play)) { open(Route.Guide) }
-                    SecondaryHomeLink(stringResource(R.string.settings)) { open(Route.Settings) }
+                    SecondaryHomeLink(stringResource(R.string.range), { FireReticleIcon(color = AltPalette.SoftInkMuted, size = 17.dp) }) { open(Route.Range) }
+                    SecondaryHomeLink(stringResource(R.string.how_to_play), { SightStepIcon(color = AltPalette.SoftInkMuted, size = 17.dp) }) { open(Route.Guide) }
+                    HomeSettingsButton { open(Route.Settings) }
                 }
             }
         }
@@ -357,20 +384,20 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LeanHomeButton(stringResource(R.string.how_to_play)) { open(Route.Guide) }
-                LeanHomeButton(stringResource(R.string.settings)) { open(Route.Settings) }
+                LeanHomeButton(stringResource(R.string.how_to_play), { SightStepIcon(color = AltPalette.SoftInkMuted, size = 17.dp) }) { open(Route.Guide) }
+                HomeSettingsButton { open(Route.Settings) }
             }
             Surface(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 22.dp, bottom = 14.dp),
                 color = AltPalette.WarmOffWhite.copy(alpha = 0.88f),
-                shape = RoundedCornerShape(22.dp),
+                shape = TacticalActionShape,
             ) {
                 Row(
                     modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    SecondaryHomeLink(stringResource(R.string.range)) { open(Route.Range) }
+                    SecondaryHomeLink(stringResource(R.string.range), { FireReticleIcon(color = AltPalette.SoftInkMuted, size = 17.dp) }) { open(Route.Range) }
                     AltPrimaryButton(stringResource(R.string.play_together), { open(Route.Local) },
                         Modifier.widthIn(max = 176.dp))
                 }
@@ -380,32 +407,21 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
 }
 
 @Composable
-private fun HomeStepRow(icon: @Composable () -> Unit, text: String) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun HomeSettingsButton(onClick: () -> Unit) {
+    val label = stringResource(R.string.settings)
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(44.dp).semantics { contentDescription = label },
     ) {
-        Surface(
-            shape = RoundedCornerShape(7.dp),
-            color = AltPalette.WarmCard,
-            border = BorderStroke(1.dp, AltPalette.ChampagneGold.copy(alpha = 0.45f)),
-            modifier = Modifier.size(25.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) { icon() }
-        }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 18.sp),
-            color = AltPalette.SoftBlack,
-        )
+        SettingsLineIcon(color = AltPalette.SoftInkMuted, size = 20.dp)
     }
 }
 
 @Composable
-private fun LeanHomeButton(text: String, onClick: () -> Unit) {
+private fun LeanHomeButton(text: String, icon: @Composable () -> Unit, onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
+        shape = TacticalActionShape,
         border = BorderStroke(1.dp, AltPalette.WarmBorder),
         colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
             containerColor = AltPalette.WarmCard.copy(alpha = 0.85f),
@@ -414,31 +430,37 @@ private fun LeanHomeButton(text: String, onClick: () -> Unit) {
         modifier = Modifier.heightIn(min = 36.dp),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
     ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            icon()
+            Text(
+                text,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
 @Composable
-private fun SecondaryHomeLink(text: String, onClick: () -> Unit) {
+private fun SecondaryHomeLink(text: String, icon: @Composable () -> Unit, onClick: () -> Unit) {
     TextButton(
         onClick = onClick,
         modifier = Modifier.heightIn(min = 38.dp),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
     ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
-            fontWeight = FontWeight.Medium,
-            color = AltPalette.SoftInkMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            icon()
+            Text(
+                text,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
+                fontWeight = FontWeight.Medium,
+                color = AltPalette.SoftInkMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -450,13 +472,13 @@ private fun AltPrimaryButton(
     enabled: Boolean = true,
 ) {
     Box(modifier) {
-        // Subtle champagne-gold edge underneath the primary pill button.
+        // Accent edge marks the primary action.
         if (enabled) {
             Box(
                 Modifier
                     .matchParentSize()
                     .padding(top = 3.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(TacticalActionShape)
                     .background(AltPalette.ChampagneGold.copy(alpha = 0.85f))
             )
         }
@@ -464,7 +486,7 @@ private fun AltPrimaryButton(
             onClick = onClick,
             enabled = enabled,
             colors = primaryPillColors(),
-            shape = RoundedCornerShape(999.dp),
+            shape = TacticalActionShape,
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -473,8 +495,8 @@ private fun AltPrimaryButton(
         ) {
             Text(
                 text,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge.copy(fontFamily = TacticalHeadingFont),
+                fontWeight = FontWeight.Bold,
             )
         }
     }
@@ -638,24 +660,24 @@ internal fun MenuScreenHeader(
     trailingAction: (@Composable () -> Unit)? = null,
 ) {
     val backLabel = stringResource(R.string.back)
-    Box(Modifier.fillMaxWidth().heightIn(min = 42.dp)) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.align(Alignment.CenterStart).offset(x = (-12).dp).size(42.dp)
-                .semantics { contentDescription = backLabel },
-        ) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)
+            .semantics { contentDescription = backLabel }) {
             BackChevronIcon(size = 20.dp)
         }
         Text(
             title,
-            style = MaterialTheme.typography.headlineMedium,
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontFamily = TacticalHeadingFont, fontWeight = FontWeight.Bold,
+            ),
             color = AltPalette.SoftBlack,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.align(Alignment.Center).padding(horizontal = 56.dp).semantics { heading() },
+            modifier = Modifier.weight(1f).semantics { heading() },
         )
-        if (trailingAction != null) {
-            Box(Modifier.align(Alignment.CenterEnd)) { trailingAction() }
-        }
+        trailingAction?.invoke()
     }
 }
 

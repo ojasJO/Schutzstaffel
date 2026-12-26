@@ -1,5 +1,17 @@
 # Development log
 
+## Shared tactical HUD
+
+Virtual Range, Camera Practice, and live matches share the same controls and combat feedback. Settings stores position, size, and opacity per HUD group. Range and Camera Practice keep their own navigation and training readouts.
+
+Verification ran the Gradle tasks in `.\gradlew.bat :app:assembleDebug :app:lintDebug :app:testDebugUnitTest`. The API 37 x86_64 emulator opened Settings and the Range and showed the saved Fire position during play. The camera and two-phone LAN flows still need a physical-device pass.
+
+The follow-up menu pass gave Play Together visual priority, kept utility navigation at the edges, and added condensed headings, chamfered actions, and 220 ms directional menu transitions. Reduced motion disables those transitions. Haptic feedback uses Android view feedback and follows system settings. The game offers Off through the haptics switch, plus Light and Strong for confirmation cues.
+
+On the API 37 x86_64 emulator, the debug APK opened Home, How to Play, Settings, the weapon picker, virtual Range, Camera Practice, and the LAN lobby. A Pistol hit reduced Range target health from 100 to 80 and reload restored 15 rounds. Camera Practice granted camera access and consumed one round with no target in the virtual scene. The LAN host reported the camera and local model ready, accepted Ready, showed the invitation QR, and returned to Home after leaving. `.\gradlew.bat :app:connectedDebugAndroidTest` succeeded with no instrumented test cases discovered. Windows commit memory blocked a second emulator, so joining, calibration, and live rounds were outside this run.
+
+Settings now lays out equal-size cards in shared rows and keeps haptic intensity in the toolbar. Home keeps its split bottom controls, with an icon-only Settings action. Virtual Range and Camera Practice share the training header and loadout menu. Players can preview weapon stats and equip from either mode. Play Together retains the same hosting and joining flows with Host as the primary action.
+
 ## Smaller camera model inputs
 
 `tools/resize_yolact.py` derives wide inputs such as 486x230 from the pinned weights. The rebuilt 550x550 model gives outputs identical to the pinned file. The decoder, packer and mask transform now take their sizes from `YolactGeometry`, with the pinned 550x550 size as the default. Debug builds can load a derived size for Camera Check and duels. Release builds always load the pinned asset, and the release audit rejects the debug flag.
