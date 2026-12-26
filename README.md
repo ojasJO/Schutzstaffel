@@ -1,6 +1,7 @@
 # ALT REALITY
 
-**Locally Hostile**  
+**Locally Hostile**
+
 Touch grass without going AFK.
 
 ALT REALITY is a first-person Android game for two people in the same room. Your phone's camera is your view of the match. Move around the room, aim at the other player, and use furniture for cover. The game checks hits on your phone, and camera frames stay on your device.
