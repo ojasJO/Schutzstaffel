@@ -35,6 +35,7 @@ fun WeaponLayer(
     alive: Boolean = true,
     range: RangeScene? = null,
     reloadDurationMs: Long = RELOAD_MS,
+    strongHaptics: Boolean = false,
 ) {
     val context = LocalContext.current
     val host = LocalView.current
@@ -63,10 +64,14 @@ fun WeaponLayer(
                 },
                 volume,
             )
-            if (haptics && (cue == Cue.FIRE || cue == Cue.DAMAGE)) {
-                host.performHapticFeedback(
-                    if (cue == Cue.FIRE) HapticFeedbackConstants.CLOCK_TICK else HapticFeedbackConstants.LONG_PRESS
-                )
+            if (haptics) {
+                val feedback = when (cue) {
+                    Cue.FIRE -> HapticFeedbackConstants.CLOCK_TICK
+                    Cue.DAMAGE -> HapticFeedbackConstants.LONG_PRESS
+                    Cue.HIT, Cue.DRAW -> if (strongHaptics) HapticFeedbackConstants.LONG_PRESS
+                        else HapticFeedbackConstants.VIRTUAL_KEY
+                }
+                host.performHapticFeedback(feedback)
             }
         }
     }
