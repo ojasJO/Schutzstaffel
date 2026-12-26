@@ -31,6 +31,7 @@ message ClientEnvelope {
     Rematch rematch = 23;
     Leave leave = 24;
     ConfigureRoom configure_room = 25;
+    SelectWeapon select_weapon = 26;
   }
 }
 
@@ -59,6 +60,17 @@ enum MatchMode {
   MATCH_MODE_DUEL = 1;
   MATCH_MODE_FREE_FOR_ALL = 2;
   MATCH_MODE_TEAMS = 3;
+}
+
+enum WeaponType {
+  WEAPON_TYPE_UNSPECIFIED = 0;
+  WEAPON_TYPE_RIFLE = 1;
+  WEAPON_TYPE_SMG = 2;
+  WEAPON_TYPE_PISTOL = 3;
+  WEAPON_TYPE_REVOLVER = 4;
+  WEAPON_TYPE_SHOTGUN = 5;
+  WEAPON_TYPE_SNIPER = 6;
+  WEAPON_TYPE_PROJECTOR = 7;
 }
 
 enum RoomPhase {
@@ -211,6 +223,10 @@ message Rematch {
 
 message Leave {}
 
+message SelectWeapon {
+  WeaponType weapon = 1;
+}
+
 message Welcome {
   string room_id = 1;
   uint32 slot = 2;
@@ -256,6 +272,7 @@ message PlayerState {
   optional uint64 reserved_until_ms = 16;
   bool departed = 17;
   bool calibrated = 18;
+  WeaponType weapon = 19;
 }
 
 message LobbyState {

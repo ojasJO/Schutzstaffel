@@ -213,6 +213,11 @@ class RoomHub(
                     sequence = it.sequence
                     Command.Reload(it.shooterLifeId)
                 }
+                ClientEnvelope.BodyCase.SELECT_WEAPON -> {
+                    val weapon = message.selectWeapon.weapon.core()
+                        ?: return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
+                    Command.SelectWeapon(weapon)
+                }
                 ClientEnvelope.BodyCase.REMATCH -> Command.Rematch
                 else -> return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
             }
