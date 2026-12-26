@@ -54,7 +54,7 @@ import kotlinx.coroutines.delay
 private const val PracticeFrameNanos = DelayedFrameNanos
 
 @Composable
-internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
+internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, onRange: () -> Unit) {
     val preview = remember(activity) { PreviewView(activity) }
     var status by remember { mutableStateOf<CameraStatus>(CameraStatus.Starting) }
     var modelStatus by remember { mutableStateOf("Preparing camera model…") }
@@ -63,6 +63,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
     var result by remember { mutableStateOf<String?>(null) }
     var practiceShot by remember { mutableLongStateOf(0L) }
     val settings = gameSettings(activity)
+    val chooseGun = rememberChooseTrainingGun(activity, settings)
     val weaponSpec = dev.cameramatch.core.WeaponSpec.entries.firstOrNull {
         it.name == settings.gun.name
     } ?: dev.cameramatch.core.WeaponSpec.RIFLE
@@ -84,7 +85,6 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
             reloadEndMs = 0L
         }
     }
-    val cooling = nextFireAtMs > 0L
     val reloading = reloadEndMs > 0L
     val reduceEffects = thermalQuality(activity)
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtimeNanos()) }
@@ -189,27 +189,13 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                     reducedMotion = settings.reducedMotion || reduceEffects,
                     volume = settings.volume,
                     haptics = settings.haptics,
+                    strongHaptics = settings.strongHaptics,
                     shot = practiceShot,
+                    reloadEnd = reloadEndMs,
+                    reloadDurationMs = weaponSpec.reloadMs,
                 )
             }
             Canvas(Modifier.fillMaxSize()) {
-                val color = if (live == ReticleResult.VISIBLE_PERSON) AltPalette.ChampagneGold else AltPalette.WarmOffWhite
-                val span = 12.dp.toPx()
-                val gap = 4.dp.toPx()
-                val stroke = 1.8.dp.toPx()
-                drawLine(color, Offset(center.x - span, center.y), Offset(center.x - gap, center.y), stroke, StrokeCap.Round)
-                drawLine(color, Offset(center.x + gap, center.y), Offset(center.x + span, center.y), stroke, StrokeCap.Round)
-                drawLine(color, Offset(center.x, center.y - span), Offset(center.x, center.y - gap), stroke, StrokeCap.Round)
-                drawLine(color, Offset(center.x, center.y + gap), Offset(center.x, center.y + span), stroke, StrokeCap.Round)
-                drawCircle(color, radius = 1.8.dp.toPx(), center = center)
-                if (weaponSpec.effect == dev.cameramatch.core.WeaponEffect.SPREAD) {
-                    drawCircle(
-                        color = color.copy(alpha = 0.45f),
-                        radius = 34.dp.toPx(),
-                        center = center,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4.dp.toPx()),
-                    )
-                }
                 if (BuildConfig.DEBUG) {
                     // Yellow outlines are too old to play with. They stay visible so that mask quality can be checked.
                     val outline = if (live == ReticleResult.STALE) Color.Yellow else AltPalette.ChampagneGold
@@ -223,103 +209,66 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                     }
                 }
             }
-            Box(Modifier.fillMaxSize().safeDrawingPadding().padding(14.dp)) {
-                HudPill(
-                    modifier = Modifier.align(Alignment.TopStart),
-                    padding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 44.dp)) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            BackChevronIcon(color = AltPalette.WarmOffWhite, size = 16.dp)
-                            Text("Back", color = AltPalette.WarmOffWhite, style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
-                val diagnostic = when (val cameraStatus = status) {
-                    is CameraStatus.Failed -> cameraStatus.reason
-                    CameraStatus.Starting -> "Starting camera…"
-                    CameraStatus.Streaming -> modelStatus.ifBlank {
-                        if (live == ReticleResult.STALE) "Waiting for a clear frame…" else null
-                    }
-                }
-                diagnostic?.let {
-                    HudPill(modifier = Modifier.align(Alignment.TopCenter)) {
-                        Text(it, color = AltPalette.WarmOffWhite, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-                Row(
-                    modifier = Modifier.align(Alignment.BottomEnd),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    result?.let {
-                        HudPill(accentBorder = true) {
-                            Text(it, color = AltPalette.WarmOffWhite, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    HudPill {
-                        Text(
-                            if (reloading) "Reloading…" else "$ammo / ${weaponSpec.magazine}",
-                            color = if (reloading || ammo == 0) AltPalette.ChampagneGold else AltPalette.WarmOffWhite,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                    if (!reloading && ammo < weaponSpec.magazine) {
-                        Button(
-                            onClick = { reloadEndMs = SystemClock.elapsedRealtime() + weaponSpec.reloadMs },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AltPalette.HudSurfaceStrong,
-                                contentColor = AltPalette.WarmOffWhite,
-                            ),
-                            border = BorderStroke(1.dp, AltPalette.WarmOffWhite.copy(alpha = 0.35f)),
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text("Reload", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                    Button(
-                        onClick = {
-                            val t = SystemClock.elapsedRealtime()
-                            practiceShot++
-                            ammo = (ammo - 1).coerceAtLeast(0)
-                            if (ammo == 0) {
-                                reloadEndMs = t + weaponSpec.reloadMs
-                            } else {
-                                nextFireAtMs = t + weaponSpec.fireIntervalMs
-                            }
-                            result = when (evaluate(SystemClock.elapsedRealtimeNanos())) {
-                                ReticleResult.VISIBLE_PERSON -> "Target in reticle (-${weaponSpec.damage})"
-                                ReticleResult.NO_TARGET -> "No target"
-                                ReticleResult.AMBIGUOUS -> "Multiple people in view"
-                                ReticleResult.STALE -> "Hold steady and retry"
-                            }
-                        },
-                        enabled = status == CameraStatus.Streaming && modelStatus.isEmpty() && !reloading && !cooling && ammo > 0,
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AltPalette.HudSurfaceStrong,
-                            contentColor = AltPalette.WarmOffWhite,
-                            disabledContainerColor = AltPalette.HudSurface.copy(alpha = 0.5f),
-                            disabledContentColor = AltPalette.WarmOffWhite.copy(alpha = 0.4f),
-                        ),
-                        border = BorderStroke(1.dp, AltPalette.ChampagneGold.copy(alpha = 0.65f)),
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(
-                            when {
-                                reloading -> "Reloading"
-                                cooling -> "Cycling…"
-                                else -> "Practice shot"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
+            val diagnostic = when (val cameraStatus = status) {
+                is CameraStatus.Failed -> cameraStatus.reason
+                CameraStatus.Starting -> "Starting camera..."
+                CameraStatus.Streaming -> modelStatus.ifBlank {
+                    if (live == ReticleResult.STALE) "Waiting for a clear frame..." else null
                 }
             }
+            val enabled = status == CameraStatus.Streaming && modelStatus.isEmpty()
+            var confirmedHit by remember { mutableLongStateOf(0L) }
+            RoundHud(
+                health = 100,
+                ammo = ammo,
+                magazine = weaponSpec.magazine,
+                fireIntervalMs = weaponSpec.fireIntervalMs,
+                shotgunSpread = weaponSpec.effect == dev.cameramatch.core.WeaponEffect.SPREAD,
+                eliminations = 0,
+                seconds = 0,
+                status = diagnostic ?: result,
+                reloading = reloading,
+                reticle = live,
+                protected = false,
+                firingAllowed = enabled && !reloading && ammo > 0,
+                hitEvent = confirmedHit,
+                mirrored = settings.mirrored,
+                reloadDeadlineMs = reloadEndMs,
+                reloadDurationMs = weaponSpec.reloadMs,
+                hudLayout = settings.hudLayout,
+                reloadEnabled = enabled && !reloading && ammo < weaponSpec.magazine,
+                onFire = fire@{
+                    val at = SystemClock.elapsedRealtime()
+                    if (!enabled || reloadEndMs > 0L || at < nextFireAtMs || ammo <= 0) return@fire
+                    practiceShot++
+                    ammo--
+                    nextFireAtMs = at + weaponSpec.fireIntervalMs
+                    if (ammo == 0) reloadEndMs = at + weaponSpec.reloadMs
+                    result = when (evaluate(SystemClock.elapsedRealtimeNanos())) {
+                        ReticleResult.VISIBLE_PERSON -> {
+                            confirmedHit++
+                            "Target in reticle (-${weaponSpec.damage})"
+                        }
+                        ReticleResult.NO_TARGET -> "No target"
+                        ReticleResult.AMBIGUOUS -> "Multiple people in view"
+                        ReticleResult.STALE -> "Hold steady and retry"
+                    }
+                },
+                onReload = {
+                    if (reloadEndMs == 0L && ammo < weaponSpec.magazine) {
+                        reloadEndMs = SystemClock.elapsedRealtime() + weaponSpec.reloadMs
+                    }
+                },
+                onMenu = onBack,
+                trainingHeader = {
+                    TrainingHudHeader(settings, onBack, onRange, cameraMode = true, choose = chooseGun) {
+                        HudPill(padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)) {
+                            Text("CAMERA PRACTICE", color = AltPalette.WarmOffWhite,
+                                style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                },
+            )
         }
     }
 }
