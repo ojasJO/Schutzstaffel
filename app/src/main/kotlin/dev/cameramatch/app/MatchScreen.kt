@@ -140,6 +140,12 @@ internal fun MatchScreen(
         }
     }
 
+    LaunchedEffect(state?.matchId, phase, settings.gun) {
+        if (phase == RoomPhase.ROOM_PHASE_LOBBY || phase == RoomPhase.ROOM_PHASE_RESULTS) {
+            client.selectWeapon(settings.gun.name)
+        }
+    }
+
     LaunchedEffect(client, client.waitingShots > 0) {
         while (client.waitingShots > 0) {
             val at = SystemClock.elapsedRealtimeNanos()
@@ -269,9 +275,15 @@ internal fun MatchScreen(
                         alive = own.health > 0,
                     )
                 }
+                val activeSpec = dev.cameramatch.core.WeaponSpec.entries.firstOrNull {
+                    "WEAPON_TYPE_${it.name}" == own.weapon.name
+                } ?: dev.cameramatch.core.WeaponSpec.RIFLE
                 RoundHud(
                     health = own.health,
                     ammo = client.displayAmmo,
+                    magazine = activeSpec.magazine,
+                    fireIntervalMs = activeSpec.fireIntervalMs,
+                    shotgunSpread = activeSpec.effect == dev.cameramatch.core.WeaponEffect.SPREAD,
                     eliminations = own.eliminations,
                     seconds = ((state.endsAtMs - authorityNow + 999) / 1000).coerceAtLeast(0),
                     status = when {

@@ -337,6 +337,14 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         setReady(Ready.newBuilder().setRosterRevision(state.rosterRevision).setCameraReady(ready).setModelReady(ready))
     }
 
+    fun selectWeapon(gunName: String) {
+        val weapon = runCatching { dev.cameramatch.protocol.WeaponType.valueOf("WEAPON_TYPE_$gunName") }
+            .getOrDefault(dev.cameramatch.protocol.WeaponType.WEAPON_TYPE_RIFLE)
+        control {
+            setSelectWeapon(dev.cameramatch.protocol.SelectWeapon.newBuilder().setWeapon(weapon))
+        }
+    }
+
     fun configureDuration(milliseconds: Int) = control { state ->
         setConfigureRoom(ConfigureRoom.newBuilder().setRosterRevision(state.rosterRevision)
             .setRules(state.rules.toBuilder().setDurationMs(milliseconds)))
