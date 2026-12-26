@@ -63,11 +63,31 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
     var result by remember { mutableStateOf<String?>(null) }
     var practiceShot by remember { mutableLongStateOf(0L) }
     val settings = gameSettings(activity)
+    val weaponSpec = dev.cameramatch.core.WeaponSpec.entries.firstOrNull {
+        it.name == settings.gun.name
+    } ?: dev.cameramatch.core.WeaponSpec.RIFLE
+    var ammo by remember(settings.gun) { androidx.compose.runtime.mutableIntStateOf(weaponSpec.magazine) }
+    var nextFireAtMs by remember(settings.gun) { mutableLongStateOf(0L) }
+    var reloadEndMs by remember(settings.gun) { mutableLongStateOf(0L) }
+    LaunchedEffect(nextFireAtMs) {
+        if (nextFireAtMs > 0L) {
+            val wait = nextFireAtMs - SystemClock.elapsedRealtime()
+            if (wait > 0L) delay(wait)
+            nextFireAtMs = 0L
+        }
+    }
+    LaunchedEffect(reloadEndMs, weaponSpec.reloadMs) {
+        if (reloadEndMs > 0L) {
+            val wait = reloadEndMs - SystemClock.elapsedRealtime()
+            if (wait > 0L) delay(wait)
+            ammo = weaponSpec.magazine
+            reloadEndMs = 0L
+        }
+    }
+    val cooling = nextFireAtMs > 0L
+    val reloading = reloadEndMs > 0L
     val reduceEffects = thermalQuality(activity)
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtimeNanos()) }
-    val yoloAvailable = remember(activity) { hasYoloCandidate(activity) }
-    var useYolo by remember { mutableStateOf(false) }
-    var switchingModel by remember { mutableStateOf(false) }
     val observer = remember { AtomicReference<FrameObserver?>(null) }
     val disposedFlag = remember { AtomicBoolean(false) }
 
@@ -182,6 +202,14 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                 drawLine(color, Offset(center.x, center.y - span), Offset(center.x, center.y - gap), stroke, StrokeCap.Round)
                 drawLine(color, Offset(center.x, center.y + gap), Offset(center.x, center.y + span), stroke, StrokeCap.Round)
                 drawCircle(color, radius = 1.8.dp.toPx(), center = center)
+                if (weaponSpec.effect == dev.cameramatch.core.WeaponEffect.SPREAD) {
+                    drawCircle(
+                        color = color.copy(alpha = 0.45f),
+                        radius = 34.dp.toPx(),
+                        center = center,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4.dp.toPx()),
+                    )
+                }
                 if (BuildConfig.DEBUG) {
                     // Yellow outlines are too old to play with. They stay visible so that mask quality can be checked.
                     val outline = if (live == ReticleResult.STALE) Color.Yellow else AltPalette.ChampagneGold
@@ -222,62 +250,6 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                         Text(it, color = AltPalette.WarmOffWhite, style = MaterialTheme.typography.labelMedium)
                     }
                 }
-                if (yoloAvailable) {
-                    HudPill(
-                        modifier = Modifier.align(Alignment.TopEnd),
-                        accentBorder = useYolo,
-                        padding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-                    ) {
-                        TextButton(
-                            enabled = !switchingModel,
-                            onClick = {
-                                val nextYolo = !useYolo
-                                switchingModel = true
-                                observation = null
-                                result = null
-                                if (nextYolo) {
-                                    modelStatus = "Loading YOLO 320…"
-                                    VisionRuntime.openYoloDebug(activity) { loaded ->
-                                        if (disposedFlag.get()) return@openYoloDebug
-                                        switchingModel = false
-                                        loaded.onSuccess { yolo ->
-                                            observer.set(yolo)
-                                            useYolo = true
-                                            modelStatus = ""
-                                        }.onFailure { err ->
-                                            useYolo = false
-                                            observer.set(VisionRuntime.current())
-                                            modelStatus = if (observer.get() != null) "" else "Local camera model unavailable."
-                                            result = "YOLO load failed: ${err.message ?: "unknown"}"
-                                        }
-                                    }
-                                } else {
-                                    modelStatus = "Switching to YOLACT…"
-                                    VisionRuntime.ensureReady(activity) { loaded ->
-                                        if (disposedFlag.get()) return@ensureReady
-                                        switchingModel = false
-                                        loaded.onSuccess { yolact ->
-                                            observer.set(yolact)
-                                            useYolo = false
-                                            modelStatus = ""
-                                            VisionRuntime.closeYoloDebug()
-                                        }.onFailure {
-                                            modelStatus = "Local camera model unavailable."
-                                        }
-                                    }
-                                }
-                            },
-                            modifier = Modifier.heightIn(min = 38.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                if (useYolo) "YOLO 320" else "YOLACT",
-                                color = if (useYolo) AltPalette.ChampagneGold else AltPalette.WarmOffWhite,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
-                    }
-                }
                 Row(
                     modifier = Modifier.align(Alignment.BottomEnd),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -288,17 +260,45 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                             Text(it, color = AltPalette.WarmOffWhite, style = MaterialTheme.typography.labelMedium)
                         }
                     }
+                    HudPill {
+                        Text(
+                            if (reloading) "Reloading…" else "$ammo / ${weaponSpec.magazine}",
+                            color = if (reloading || ammo == 0) AltPalette.ChampagneGold else AltPalette.WarmOffWhite,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                    if (!reloading && ammo < weaponSpec.magazine) {
+                        Button(
+                            onClick = { reloadEndMs = SystemClock.elapsedRealtime() + weaponSpec.reloadMs },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AltPalette.HudSurfaceStrong,
+                                contentColor = AltPalette.WarmOffWhite,
+                            ),
+                            border = BorderStroke(1.dp, AltPalette.WarmOffWhite.copy(alpha = 0.35f)),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("Reload", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                     Button(
                         onClick = {
+                            val t = SystemClock.elapsedRealtime()
                             practiceShot++
+                            ammo = (ammo - 1).coerceAtLeast(0)
+                            if (ammo == 0) {
+                                reloadEndMs = t + weaponSpec.reloadMs
+                            } else {
+                                nextFireAtMs = t + weaponSpec.fireIntervalMs
+                            }
                             result = when (evaluate(SystemClock.elapsedRealtimeNanos())) {
-                                ReticleResult.VISIBLE_PERSON -> "Target in reticle"
+                                ReticleResult.VISIBLE_PERSON -> "Target in reticle (-${weaponSpec.damage})"
                                 ReticleResult.NO_TARGET -> "No target"
                                 ReticleResult.AMBIGUOUS -> "Multiple people in view"
                                 ReticleResult.STALE -> "Hold steady and retry"
                             }
                         },
-                        enabled = status == CameraStatus.Streaming && modelStatus.isEmpty(),
+                        enabled = status == CameraStatus.Streaming && modelStatus.isEmpty() && !reloading && !cooling && ammo > 0,
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = AltPalette.HudSurfaceStrong,
@@ -309,7 +309,14 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                         border = BorderStroke(1.dp, AltPalette.ChampagneGold.copy(alpha = 0.65f)),
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
-                        Text("Practice shot", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            when {
+                                reloading -> "Reloading"
+                                cooling -> "Cycling…"
+                                else -> "Practice shot"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                     }
                 }
             }
