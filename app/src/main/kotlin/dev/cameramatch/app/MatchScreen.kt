@@ -1438,9 +1438,12 @@ private fun MatchCamera(
 }
 
 @Composable
-private fun RoundHud(
+internal fun RoundHud(
     health: Int,
     ammo: Int,
+    magazine: Int,
+    fireIntervalMs: Long,
+    shotgunSpread: Boolean,
     eliminations: Int,
     seconds: Long,
     status: String?,
@@ -1453,14 +1456,16 @@ private fun RoundHud(
     onFire: () -> Unit,
     onReload: () -> Unit,
     onMenu: () -> Unit,
+    reloadEnabled: Boolean = firingAllowed && !reloading,
+    trainingHeader: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     var held by remember { mutableStateOf(false) }
     var confirmed by remember { mutableStateOf(false) }
     val fire by rememberUpdatedState(onFire)
-    LaunchedEffect(held, firingAllowed) {
+    LaunchedEffect(held, firingAllowed, fireIntervalMs) {
         if (!firingAllowed) held = false
         while (held && firingAllowed) {
-            delay(200)
+            delay(fireIntervalMs)
             if (held && firingAllowed) fire()
         }
     }
@@ -1490,6 +1495,14 @@ private fun RoundHud(
             drawLine(lineColor, Offset(center.x, center.y - span), Offset(center.x, center.y - gap), width, StrokeCap.Round)
             drawLine(lineColor, Offset(center.x, center.y + gap), Offset(center.x, center.y + span), width, StrokeCap.Round)
             drawCircle(lineColor, radius = 1.6.dp.toPx(), center = center)
+            if (shotgunSpread) {
+                drawCircle(
+                    color = lineColor.copy(alpha = 0.45f),
+                    radius = 34.dp.toPx(),
+                    center = center,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4.dp.toPx()),
+                )
+            }
 
             // Four subtle inward corner brackets
             val boxR = 22.dp.toPx()
@@ -1515,71 +1528,76 @@ private fun RoundHud(
         }
 
         Box(Modifier.fillMaxSize().safeDrawingPadding().padding(14.dp)) {
-            // Top-left: Health pill
-            HudPill(
-                modifier = Modifier.align(Alignment.TopStart),
-                accentBorder = true,
-                padding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            if (trainingHeader != null) {
+                trainingHeader()
+            } else {
+                // Top-left: Health pill
+                HudPill(
+                    modifier = Modifier.align(Alignment.TopStart),
+                    accentBorder = true,
+                    padding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 ) {
-                    HeartLineIcon(
-                        color = if (health <= 30) AltPalette.MutedRedDark else AltPalette.ChampagneGold,
-                        size = 18.dp,
-                    )
-                    Text(
-                        "$health",
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
-                        color = if (health <= 30) AltPalette.MutedRedDark else AltPalette.WarmOffWhite,
-                    )
-                }
-            }
-
-            // Top-center: Match timer pill
-            HudPill(
-                modifier = Modifier.align(Alignment.TopCenter),
-                padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-            ) {
-                Text(
-                    "%d:%02d".format(seconds / 60, seconds % 60),
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
-                    color = AltPalette.WarmOffWhite,
-                )
-            }
-
-            // Top-right: Score pill + compact menu button
-            Row(
-                modifier = Modifier.align(Alignment.TopEnd),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (eliminations > 0) {
-                    HudPill(padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        HeartLineIcon(
+                            color = if (health <= 30) AltPalette.MutedRedDark else AltPalette.ChampagneGold,
+                            size = 18.dp,
+                        )
                         Text(
-                            "$eliminations",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = AltPalette.ChampagneGold,
+                            "$health",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
+                            color = if (health <= 30) AltPalette.MutedRedDark else AltPalette.WarmOffWhite,
                         )
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(AltPalette.HudSurface.copy(alpha = 0.55f))
-                        .border(1.dp, AltPalette.HudBorderSubtle.copy(alpha = 0.25f), CircleShape)
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = "Match menu"
-                            onClick { onMenu(); true }
-                        }
-                        .pointerInput(Unit) { detectTapGestures { onMenu() } },
-                    contentAlignment = Alignment.Center,
+
+                // Top-center: Match timer pill
+                HudPill(
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                 ) {
-                    MenuLinesIcon(color = AltPalette.WarmOffWhite.copy(alpha = 0.85f), size = 15.dp)
+                    Text(
+                        "%d:%02d".format(seconds / 60, seconds % 60),
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
+                        color = AltPalette.WarmOffWhite,
+                    )
                 }
+
+                // Top-right: Score pill + compact menu button
+                Row(
+                    modifier = Modifier.align(Alignment.TopEnd),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (eliminations > 0) {
+                        HudPill(padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+                            Text(
+                                "$eliminations",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = AltPalette.ChampagneGold,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(AltPalette.HudSurface.copy(alpha = 0.55f))
+                            .border(1.dp, AltPalette.HudBorderSubtle.copy(alpha = 0.25f), CircleShape)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Match menu"
+                                onClick { onMenu(); true }
+                            }
+                            .pointerInput(Unit) { detectTapGestures { onMenu() } },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MenuLinesIcon(color = AltPalette.WarmOffWhite.copy(alpha = 0.85f), size = 15.dp)
+                    }
+                }
+
             }
 
             // Transient status pill
@@ -1614,7 +1632,7 @@ private fun RoundHud(
                             .clip(RoundedCornerShape(999.dp))
                             .background(AltPalette.WarmOffWhite.copy(alpha = 0.22f))
                     ) {
-                        val fraction = (ammo / 25f).coerceIn(0f, 1f)
+                        val fraction = (ammo / magazine.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
                         if (!reloading) {
                             Box(
                                 Modifier
@@ -1634,7 +1652,6 @@ private fun RoundHud(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val reloadEnabled = firingAllowed && !reloading
                 Box(
                     modifier = Modifier
                         .size(54.dp)

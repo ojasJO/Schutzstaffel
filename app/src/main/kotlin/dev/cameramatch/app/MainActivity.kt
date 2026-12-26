@@ -153,7 +153,7 @@ private enum class Route(val label: Int) {
     Home(R.string.app_name),
     Local(R.string.play_together),
     Guide(R.string.how_to_play),
-    Guns(R.string.guns),
+    Range(R.string.range),
     Settings(R.string.settings),
     CameraCheck(R.string.camera_check),
     MockMatch(R.string.app_name),
@@ -173,7 +173,10 @@ private fun GameShell(
     val settings = gameSettings(activity)
     var route by rememberSaveable { mutableStateOf(Route.Home) }
     val goHome = { route = Route.Home }
-    BackHandler(enabled = !showIntro && route != Route.Home, onBack = goHome)
+    val goRange = { route = Route.Range }
+    BackHandler(enabled = !showIntro && route != Route.Home) {
+        if (route == Route.CameraCheck) goRange() else goHome()
+    }
 
     if (showIntro) {
         FirstLaunchIntro(onComplete = onFinishIntro)
@@ -181,7 +184,7 @@ private fun GameShell(
     }
 
     if (route == Route.CameraCheck && cameraPermission == CameraPermission.Granted) {
-        CameraDiagnostic(activity, goHome)
+        CameraDiagnostic(activity, goRange)
         return
     }
     if (BuildConfig.DEBUG && route == Route.MockMatch) {
@@ -201,6 +204,11 @@ private fun GameShell(
         return
     }
 
+    if (route == Route.Range) {
+        GunPanel(activity, onBack = goHome, onCamera = { route = Route.CameraCheck })
+        return
+    }
+
     val animMs = if (settings.reducedMotion) 0 else 220
     Crossfade(targetState = route, animationSpec = tween(animMs), label = "route") { active ->
         MenuBackdrop(showArchitecturalArt = active == Route.Home) {
@@ -215,13 +223,7 @@ private fun GameShell(
                         onBack = goHome,
                         onPlay = { route = Route.Local },
                     )
-                    Route.Guns -> SubScreenFrame(
-                        title = stringResource(R.string.gun_collection),
-                        subtitle = stringResource(R.string.gun_collection_note),
-                        onBack = goHome,
-                    ) {
-                        GunPanel(activity)
-                    }
+                    Route.Range -> Unit
                     Route.Settings -> SubScreenFrame(
                         title = stringResource(R.string.settings),
                         subtitle = "Tune controls, motion, and sound for your device.",
@@ -232,7 +234,7 @@ private fun GameShell(
                     Route.CameraCheck -> SubScreenFrame(
                         title = stringResource(R.string.camera_check),
                         subtitle = "Test aiming and camera readiness before joining a match.",
-                        onBack = goHome,
+                        onBack = goRange,
                     ) {
                         CameraPermissionCard(cameraPermission, requestCamera, openSettings)
                     }
@@ -343,9 +345,8 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
             if (!useEdgeControls) {
                 AltPrimaryButton(stringResource(R.string.play_together), { open(Route.Local) }, Modifier.fillMaxWidth())
                 FlowRow {
-                    SecondaryHomeLink(stringResource(R.string.menu_practice)) { open(Route.CameraCheck) }
+                    SecondaryHomeLink(stringResource(R.string.range)) { open(Route.Range) }
                     SecondaryHomeLink(stringResource(R.string.how_to_play)) { open(Route.Guide) }
-                    SecondaryHomeLink(stringResource(R.string.guns)) { open(Route.Guns) }
                     SecondaryHomeLink(stringResource(R.string.settings)) { open(Route.Settings) }
                 }
             }
@@ -357,7 +358,6 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LeanHomeButton(stringResource(R.string.how_to_play)) { open(Route.Guide) }
-                LeanHomeButton(stringResource(R.string.guns)) { open(Route.Guns) }
                 LeanHomeButton(stringResource(R.string.settings)) { open(Route.Settings) }
             }
             Surface(
@@ -370,7 +370,7 @@ private fun HomeScreen(wide: Boolean, open: (Route) -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    SecondaryHomeLink(stringResource(R.string.menu_practice)) { open(Route.CameraCheck) }
+                    SecondaryHomeLink(stringResource(R.string.range)) { open(Route.Range) }
                     AltPrimaryButton(stringResource(R.string.play_together), { open(Route.Local) },
                         Modifier.widthIn(max = 176.dp))
                 }

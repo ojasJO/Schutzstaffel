@@ -2,307 +2,239 @@ package dev.cameramatch.app
 
 import android.content.Context
 import android.os.SystemClock
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.cameramatch.core.WeaponEffect
+import dev.cameramatch.core.WeaponSpec
 import dev.cameramatch.presentation.Gun
+import dev.cameramatch.presentation.RangeScene
 import dev.cameramatch.presentation.WeaponLayer
+import dev.cameramatch.vision.ReticleResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.cos
+import kotlin.math.tan
 
-/** Choose a gun and try its shot and reload. The choice changes looks and sound only. */
+/** Offline training. The world, animated drone and gun share the same Filament scene. */
 @Composable
-internal fun GunPanel(context: Context) {
+internal fun GunPanel(context: Context, onBack: () -> Unit, onCamera: () -> Unit) {
     val settings = gameSettings(context)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (maxWidth >= 560.dp) {
-            Row(
-                modifier = Modifier.fillMaxSize().padding(bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                GunPreview(
-                    settings = settings,
-                    modifier = Modifier.weight(1.35f).fillMaxHeight(),
-                )
-                GunSelector(
-                    context = context,
-                    selected = settings.gun,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                GunPreview(settings, Modifier.fillMaxWidth().aspectRatio(1.6f))
-                GunSelector(context, settings.gun, Modifier.fillMaxWidth())
-            }
-        }
+    val scope = rememberCoroutineScope()
+    RangeSession(settings, onBack, onCamera) { gun ->
+        scope.launch { saveGun(context, gun) }
     }
 }
 
 @Composable
-private fun GunPreview(settings: GameSettings, modifier: Modifier) {
+private fun RangeSession(
+    settings: GameSettings,
+    onBack: () -> Unit,
+    onCamera: () -> Unit,
+    onGun: (Gun) -> Unit,
+) {
+    val gun = settings.gun
+    val spec = WeaponSpec.valueOf(gun.name)
+    var ammo by remember(gun) { mutableIntStateOf(spec.magazine) }
+    var nextFireAt by remember(gun) { mutableLongStateOf(0L) }
+    var reloadEnd by remember(gun) { mutableLongStateOf(0L) }
     var shot by remember { mutableLongStateOf(0L) }
-    var reloadEnd by remember(settings.gun) { mutableLongStateOf(0L) }
-    var reloadProgress by remember(settings.gun) { mutableFloatStateOf(0f) }
+    var hit by remember { mutableLongStateOf(0L) }
+    var yaw by remember { mutableFloatStateOf(0f) }
+    var pitch by remember { mutableFloatStateOf(0f) }
+    var targetHp by remember { mutableIntStateOf(100) }
+    var hitAt by remember { mutableLongStateOf(-1_000L) }
+    var totalShots by remember { mutableIntStateOf(0) }
+    var totalHits by remember { mutableIntStateOf(0) }
+    var firstHitAt by remember { mutableLongStateOf(0L) }
+    var lastClearMs by remember { mutableStateOf<Long?>(null) }
+    var feedback by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(reloadEnd) {
-        if (reloadEnd > 0L) {
-            val total = 2_000f
-            while (true) {
-                val left = reloadEnd - SystemClock.elapsedRealtime()
-                if (left <= 0L) break
-                reloadProgress = (1f - left / total).coerceIn(0f, 1f)
-                delay(16)
-            }
-            reloadEnd = 0L
-            reloadProgress = 0f
-        } else {
-            reloadProgress = 0f
+    LaunchedEffect(gun, nextFireAt) {
+        if (nextFireAt == 0L) return@LaunchedEffect
+        delay((nextFireAt - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+        nextFireAt = 0
+    }
+    LaunchedEffect(gun, reloadEnd) {
+        if (reloadEnd == 0L) return@LaunchedEffect
+        delay((reloadEnd - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+        ammo = spec.magazine
+        reloadEnd = 0
+    }
+    LaunchedEffect(targetHp == 0) {
+        if (targetHp == 0) {
+            delay(950)
+            targetHp = 100
+            firstHitAt = 0
+        }
+    }
+    LaunchedEffect(shot) {
+        if (feedback != null) {
+            delay(650)
+            feedback = null
         }
     }
 
-    val animatedProgress by animateFloatAsState(
-        targetValue = reloadProgress,
-        animationSpec = tween(durationMillis = if (settings.reducedMotion) 0 else 60),
-        label = "gunReloadProgress",
-    )
-
-    val stageShape = RoundedCornerShape(22.dp)
-    val stageBg = Brush.radialGradient(
-        colors = listOf(Color(0xFF221F1A), AltPalette.SoftBlack),
-    )
-
-    Surface(
-        modifier = modifier,
-        shape = stageShape,
-        color = AltPalette.SoftBlack,
-        border = BorderStroke(1.dp, AltPalette.ChampagneGold.copy(alpha = 0.28f)),
-    ) {
-        Box(Modifier.fillMaxSize().background(stageBg)) {
+    AltRealityHudTheme {
+        Box(Modifier.fillMaxSize().background(AltPalette.SoftBlack)) {
             WeaponLayer(
                 modifier = Modifier.fillMaxSize(),
-                gun = settings.gun,
+                gun = gun,
                 mirrored = settings.mirrored,
                 reducedMotion = settings.reducedMotion,
                 volume = settings.volume,
                 haptics = settings.haptics,
                 shot = shot,
+                hit = hit,
                 reloadEnd = reloadEnd,
+                range = RangeScene(yaw, pitch, targetHp == 0, hitAt),
+                reloadDurationMs = spec.reloadMs,
             )
-
-            // Selected gun nameplate — top corner opposite the weapon silhouette
-            Column(
-                modifier = Modifier
-                    .align(if (settings.mirrored) Alignment.TopEnd else Alignment.TopStart)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalAlignment = if (settings.mirrored) Alignment.End else Alignment.Start,
-            ) {
-                Text(
-                    text = settings.gun.title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = AltPalette.WarmOffWhite,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (reloadEnd > 0L) "Reloading…" else "Cosmetic finish · same stats",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (reloadEnd > 0L) AltPalette.ChampagneGold else AltPalette.WarmOffWhite.copy(alpha = 0.6f),
-                    maxLines = 1,
-                )
-            }
-
-            // Compact preview controls anchored cleanly at the bottom
-            Row(
-                modifier = Modifier
-                    .align(if (settings.mirrored) Alignment.BottomEnd else Alignment.BottomStart)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                StageActionButton(
-                    text = "Fire",
-                    primary = true,
-                    enabled = reloadEnd == 0L,
-                ) { shot++ }
-                StageActionButton(
-                    text = "Reload",
-                    primary = false,
-                    enabled = reloadEnd == 0L,
-                ) { reloadEnd = SystemClock.elapsedRealtime() + 2_000L }
-            }
-
-            // Hairline reload progress bar along the bottom edge
-            if (reloadEnd > 0L) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(AltPalette.WarmOffWhite.copy(alpha = 0.14f)),
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(animatedProgress)
-                            .background(AltPalette.ChampagneGold),
-                    )
+            Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                detectDragGestures { change, drag ->
+                    change.consume()
+                    val degreesPerPixel = 50f / size.height.coerceAtLeast(1)
+                    yaw = (yaw + drag.x * degreesPerPixel).coerceIn(-27f, 27f)
+                    pitch = (pitch - drag.y * degreesPerPixel).coerceIn(-15f, 16f)
                 }
-            }
+            })
+            val hasTarget = targetHp > 0 && aimHits(yaw, pitch)
+            RoundHud(
+                health = 100,
+                ammo = ammo,
+                magazine = spec.magazine,
+                fireIntervalMs = spec.fireIntervalMs,
+                shotgunSpread = gun == Gun.SHOTGUN,
+                eliminations = 0,
+                seconds = 0,
+                status = feedback ?: if (shot == 0L && yaw == 0f && pitch == 0f) "Drag to aim" else null,
+                reloading = reloadEnd > 0,
+                reticle = if (hasTarget) ReticleResult.VISIBLE_PERSON else ReticleResult.NO_TARGET,
+                protected = false,
+                firingAllowed = reloadEnd == 0L && ammo > 0,
+                hitEvent = hit,
+                mirrored = settings.mirrored,
+                onFire = fire@{
+                    val now = SystemClock.elapsedRealtime()
+                    if (reloadEnd > 0 || now < nextFireAt || ammo == 0) return@fire
+                    shot++
+                    totalShots++
+                    ammo--
+                    nextFireAt = now + spec.fireIntervalMs
+                    if (ammo == 0) reloadEnd = now + spec.reloadMs
+                    if (!hasTarget) {
+                        feedback = "Miss"
+                        return@fire
+                    }
+                    hit++
+                    totalHits++
+                    hitAt = now
+                    if (firstHitAt == 0L) firstHitAt = now
+                    val damage = minOf(targetHp, spec.damage)
+                    targetHp -= damage
+                    feedback = when {
+                        targetHp == 0 -> "Target down · −$damage"
+                        spec.effect == WeaponEffect.CONCUSS -> "Concussed · −$damage"
+                        spec.effect == WeaponEffect.JAM -> "Jammed · −$damage"
+                        spec.effect == WeaponEffect.FLINCH -> "Flinch · −$damage"
+                        else -> "−$damage"
+                    }
+                    if (targetHp == 0) lastClearMs = now - firstHitAt
+                },
+                onReload = {
+                    if (reloadEnd == 0L && ammo < spec.magazine) {
+                        reloadEnd = SystemClock.elapsedRealtime() + spec.reloadMs
+                    }
+                },
+                onMenu = onBack,
+                reloadEnabled = reloadEnd == 0L && ammo < spec.magazine,
+                trainingHeader = {
+                    val backLabel = stringResource(R.string.back)
+                    val cameraLabel = stringResource(R.string.camera_check)
+                    Row(
+                        Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        HudPill(strong = true, padding = PaddingValues(0.dp)) {
+                            IconButton(onClick = onBack, modifier = Modifier.semantics { contentDescription = backLabel }) {
+                                BackChevronIcon(color = AltPalette.WarmOffWhite, size = 18.dp)
+                            }
+                        }
+                        HudPill(padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Target $targetHp / 100", color = AltPalette.WarmOffWhite,
+                                    style = MaterialTheme.typography.labelLarge)
+                                val accuracy = if (totalShots == 0) "—" else "${totalHits * 100 / totalShots}%"
+                                Text("Accuracy $accuracy" + (lastClearMs?.let { " · ${it / 1000.0}s" } ?: ""),
+                                    color = AltPalette.WarmOffWhite, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            RangePicker(gun, onGun)
+                            HudPill(strong = true, padding = PaddingValues(0.dp)) {
+                                IconButton(onClick = onCamera,
+                                    modifier = Modifier.semantics { contentDescription = cameraLabel }) {
+                                    AimStepIcon(color = AltPalette.WarmOffWhite, size = 21.dp)
+                                }
+                            }
+                        }
+                    }
+                },
+            )
         }
     }
 }
 
-@Composable
-private fun StageActionButton(
-    text: String,
-    primary: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(999.dp),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
-        colors = if (primary) {
-            ButtonDefaults.buttonColors(
-                containerColor = AltPalette.WarmOffWhite,
-                contentColor = AltPalette.SoftBlack,
-                disabledContainerColor = AltPalette.WarmOffWhite.copy(alpha = 0.25f),
-                disabledContentColor = AltPalette.SoftBlack.copy(alpha = 0.45f),
-            )
-        } else {
-            ButtonDefaults.buttonColors(
-                containerColor = AltPalette.HudSurfaceStrong,
-                contentColor = AltPalette.WarmOffWhite,
-                disabledContainerColor = AltPalette.HudSurface.copy(alpha = 0.4f),
-                disabledContentColor = AltPalette.WarmOffWhite.copy(alpha = 0.35f),
-            )
-        },
-        border = if (primary) null else BorderStroke(1.dp, AltPalette.ChampagneGold.copy(alpha = 0.45f)),
-        modifier = Modifier.heightIn(min = 44.dp),
-    ) {
-        Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-    }
+private fun aimHits(yaw: Float, pitch: Float): Boolean {
+    val horizontal = Math.toRadians(yaw.toDouble())
+    val vertical = Math.toRadians(pitch.toDouble())
+    val x = RangeScene.TARGET_DISTANCE * tan(horizontal)
+    val y = RangeScene.TARGET_DISTANCE * tan(vertical) / cos(horizontal)
+    return x * x + y * y <= RangeScene.TARGET_RADIUS * RangeScene.TARGET_RADIUS
 }
 
 @Composable
-private fun GunSelector(context: Context, selected: Gun, modifier: Modifier) {
-    val scope = rememberCoroutineScope()
-    val pairs = Gun.entries.chunked(2)
-
-    Column(
-        modifier = modifier.selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-    ) {
-        for (pair in pairs) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (gun in pair) {
-                    val chosen = gun == selected
-                    GunOptionCard(
-                        title = gun.title,
-                        selected = chosen,
-                        modifier = Modifier.weight(1f),
-                        onClick = { scope.launch { saveGun(context, gun) } },
-                    )
-                }
+private fun RangePicker(selected: Gun, choose: (Gun) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        HudPill(strong = true, accentBorder = true, padding = PaddingValues(0.dp)) {
+            IconButton(onClick = { open = true },
+                modifier = Modifier.semantics { contentDescription = "Weapon: ${selected.title}" }) {
+                FireReticleIcon(color = AltPalette.ChampagneGold, size = 23.dp)
             }
         }
-        Spacer(Modifier.height(0.dp))
-    }
-}
-
-@Composable
-private fun GunOptionCard(
-    title: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(14.dp)
-    Surface(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(shape)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
-        shape = shape,
-        color = if (selected) AltPalette.SoftBlack else AltPalette.WarmCard,
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) AltPalette.ChampagneGold else AltPalette.WarmBorder,
-        ),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (selected) AltPalette.WarmOffWhite else AltPalette.SoftBlack,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (selected) AltPalette.ChampagneGold else AltPalette.WarmBorder.copy(alpha = 0.8f),
-                    ),
-            )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(min = 198.dp)) {
+            for (option in Gun.entries) {
+                val spec = WeaponSpec.valueOf(option.name)
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(option.title, style = MaterialTheme.typography.titleSmall)
+                            Text("${spec.damage} DMG · ${60_000 / spec.fireIntervalMs} RPM · ${spec.magazine} rounds",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    trailingIcon = if (option == selected) {
+                        { Text("Equipped", color = AltPalette.ChampagneGold, style = MaterialTheme.typography.labelSmall) }
+                    } else null,
+                    onClick = {
+                        open = false
+                        choose(option)
+                    },
+                )
+            }
         }
     }
 }
