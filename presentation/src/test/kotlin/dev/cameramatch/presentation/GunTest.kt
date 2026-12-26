@@ -18,7 +18,7 @@ class GunTest {
     }
 
     @Test fun joiningDuringAReloadSkipsSoundsThatHavePassed() {
-        val late = Gun.PISTOL.reloadSounds(12_000, 11_400)
+        val late = Gun.PISTOL.reloadSounds(12_000, 11_330)
         assertEquals(listOf(50L, 240L), late.map { it.atMs })
         assertEquals(Gun.PISTOL.reload.takeLast(2).map { it.sample }, late.map { it.sample })
         assertTrue(Gun.PISTOL.reloadSounds(12_000, 12_000).isEmpty())

@@ -3,7 +3,6 @@ package dev.cameramatch.app
 import android.app.Activity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -14,16 +13,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -33,9 +29,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -48,45 +42,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.random.Random
 
 internal object AltPalette {
     val WarmOffWhite = Color(0xFFF4F0E8)
-    val WarmCard = Color(0xFFFAF8F3)
-    val WarmElevated = Color(0xFFECE6DA)
-    val WarmBorder = Color(0xFFDAD1C2)
+    val WarmCard = Color(0xFF1B1916)
+    val WarmElevated = Color(0xFF26231E)
+    val WarmBorder = Color(0xFF3B362E)
     val SoftBlack = Color(0xFF0B0A09)
-    val SoftInkMuted = Color(0xFF575148)
+    val SoftInkMuted = Color(0xFFC9C1B4)
     val ChampagneGold = Color(0xFFC8A96A)
     val ChampagneGoldSoft = Color(0x38C8A96A)
-    val MutedRedLight = Color(0xFF9E332B)
     val MutedRedDark = Color(0xFFD96B62)
     val HudSurface = Color(0xB80B0A09)
     val HudSurfaceStrong = Color(0xDF0B0A09)
     val HudBorder = Color(0x47C8A96A)
     val HudBorderSubtle = Color(0x38F4F0E8)
 }
-
-internal val AltRealityLightColors = lightColorScheme(
-    primary = AltPalette.SoftBlack,
-    onPrimary = AltPalette.WarmOffWhite,
-    primaryContainer = AltPalette.WarmElevated,
-    onPrimaryContainer = AltPalette.SoftBlack,
-    secondary = AltPalette.ChampagneGold,
-    onSecondary = AltPalette.SoftBlack,
-    secondaryContainer = AltPalette.WarmElevated,
-    onSecondaryContainer = AltPalette.SoftBlack,
-    background = AltPalette.WarmOffWhite,
-    onBackground = AltPalette.SoftBlack,
-    surface = AltPalette.WarmCard,
-    onSurface = AltPalette.SoftBlack,
-    surfaceVariant = AltPalette.WarmElevated,
-    onSurfaceVariant = AltPalette.SoftInkMuted,
-    outline = AltPalette.WarmBorder,
-    outlineVariant = AltPalette.WarmBorder,
-    error = AltPalette.MutedRedLight,
-    onError = AltPalette.WarmOffWhite,
-)
 
 internal val AltRealityDarkColors = darkColorScheme(
     primary = AltPalette.ChampagneGold,
@@ -209,121 +180,37 @@ internal val AltRealityTypography = Typography(
 )
 
 @Composable
-private fun ApplySystemBarIcons(darkContent: Boolean) {
+internal fun AltRealityTheme(content: @Composable () -> Unit) {
     val view = LocalView.current
-    if (!view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as? Activity)?.window ?: return@SideEffect
-            val controller = WindowCompat.getInsetsController(window, view)
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.statusBars())
-            controller.isAppearanceLightStatusBars = darkContent
-            controller.isAppearanceLightNavigationBars = darkContent
-        }
+    if (!view.isInEditMode) SideEffect {
+        val window = (view.context as? Activity)?.window ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.statusBars())
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
     }
-}
-
-@Composable
-internal fun AltRealityMenuTheme(content: @Composable () -> Unit) {
-    ApplySystemBarIcons(darkContent = true)
-    MaterialTheme(
-        colorScheme = AltRealityLightColors,
-        typography = AltRealityTypography,
-        content = content,
-    )
-}
-
-@Composable
-internal fun AltRealityHudTheme(content: @Composable () -> Unit) {
-    ApplySystemBarIcons(darkContent = false)
-    MaterialTheme(
-        colorScheme = AltRealityDarkColors,
-        typography = AltRealityTypography,
-        content = content,
-    )
+    MaterialTheme(colorScheme = AltRealityDarkColors, typography = AltRealityTypography, content = content)
 }
 
 @Composable
 internal fun primaryPillColors() = ButtonDefaults.buttonColors(
-    containerColor = AltPalette.SoftBlack,
-    contentColor = AltPalette.WarmOffWhite,
-    disabledContainerColor = AltPalette.WarmBorder,
+    containerColor = AltPalette.ChampagneGold,
+    contentColor = AltPalette.SoftBlack,
+    disabledContainerColor = AltPalette.WarmElevated,
     disabledContentColor = AltPalette.SoftInkMuted,
 )
 
+/** The dark wall behind the menus, lit from the top right like the home screen. */
 @Composable
-internal fun MenuBackdrop(
-    showArchitecturalArt: Boolean = false,
-    content: @Composable () -> Unit,
-) {
-    val grainSeeds = remember {
-        val rng = Random(42)
-        FloatArray(360) { rng.nextFloat() }
-    }
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = AltPalette.WarmOffWhite,
-    ) {
-        Box(Modifier.fillMaxSize()) {
-            Canvas(Modifier.fillMaxSize()) {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            Color(0xFFF8F5EE),
-                            AltPalette.WarmOffWhite,
-                            Color(0xFFEDE7DB),
-                        )
-                    )
-                )
-                // Soft ambient gold wash in the upper right corner.
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0x1EC8A96A), Color.Transparent),
-                        center = Offset(size.width * 0.78f, size.height * 0.42f),
-                        radius = size.minDimension * 0.85f,
-                    ),
-                    radius = size.minDimension * 0.85f,
-                    center = Offset(size.width * 0.78f, size.height * 0.42f),
-                )
-                // Subtle warm paper grain.
-                val count = grainSeeds.size / 3
-                for (i in 0 until count) {
-                    val x = grainSeeds[i * 3] * size.width
-                    val y = grainSeeds[i * 3 + 1] * size.height
-                    val bright = grainSeeds[i * 3 + 2] > 0.5f
-                    drawCircle(
-                        color = if (bright) Color.White.copy(alpha = 0.25f)
-                        else AltPalette.SoftBlack.copy(alpha = 0.025f),
-                        radius = 1.dp.toPx(),
-                        center = Offset(x, y),
-                    )
-                }
-            }
-            if (showArchitecturalArt) {
-                Image(
-                    painter = painterResource(R.drawable.art_hero),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.CenterEnd,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                // Gentle left-side warm scrim keeps display serif & buttons razor-sharp on 16:9 and 20:9.
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                0.0f to AltPalette.WarmOffWhite.copy(alpha = 0.92f),
-                                0.36f to AltPalette.WarmOffWhite.copy(alpha = 0.78f),
-                                0.56f to Color.Transparent,
-                            )
-                        )
-                )
-            }
-            content()
-        }
-    }
+internal fun MenuBackdrop(content: @Composable () -> Unit) {
+    Box(
+        Modifier.fillMaxSize().drawBehind {
+            drawRect(Brush.verticalGradient(listOf(StagePanel, StageBlack)))
+            val light = Offset(size.width * 0.80f, 0f)
+            drawCircle(Brush.radialGradient(listOf(Color(0x66463A28), Color.Transparent), light, size.width * 0.5f), size.width * 0.5f, light)
+        },
+    ) { content() }
 }
 
 @Composable
@@ -447,7 +334,7 @@ internal fun QrFrameIcon(color: Color = AltPalette.ChampagneGold, size: Dp = 28.
 }
 
 @Composable
-internal fun BackChevronIcon(color: Color = AltPalette.SoftBlack, size: Dp = 18.dp) {
+internal fun BackChevronIcon(color: Color = AltPalette.WarmOffWhite, size: Dp = 18.dp) {
     Canvas(Modifier.size(size)) {
         val s = 1.7.dp.toPx()
         val p = Path().apply {

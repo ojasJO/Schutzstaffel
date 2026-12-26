@@ -1,0 +1,211 @@
+package dev.cameramatch.app
+
+import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.cameramatch.presentation.Finish
+import dev.cameramatch.presentation.Gun
+import dev.cameramatch.presentation.Loadout
+import dev.cameramatch.presentation.Muzzle
+import dev.cameramatch.presentation.Sight
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private enum class Part(val title: String) { GUN("Gun"), FINISH("Skin"), MUZZLE("Muzzle"), SIGHT("Sight") }
+
+private class Option(val title: String, val picture: String?, val chosen: Boolean, val result: Loadout, val note: String? = null)
+
+/** Choose a gun, its skin, muzzle and sight. The gun itself is drawn by [MenuStage] behind these controls. */
+@Composable
+internal fun LoadoutControls(
+    settings: GameSettings,
+    busy: Boolean,
+    onChange: (Loadout) -> Unit,
+    onShot: () -> Unit,
+    onReload: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val loadout = settings.loadout
+    var chosenPart by rememberSaveable { mutableStateOf(Part.GUN) }
+    val part = if (loadout.gun.customizable) chosenPart else Part.GUN
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().safeDrawingPadding().padding(start = 12.dp, end = 20.dp, top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val back = stringResource(R.string.back)
+            IconButton(onBack, Modifier.size(48.dp).semantics { contentDescription = back }) {
+                BackChevronIcon(color = AltPalette.WarmOffWhite, size = 22.dp)
+            }
+            Text(
+                loadout.gun.title,
+                style = MaterialTheme.typography.headlineMedium,
+                color = AltPalette.WarmOffWhite,
+                modifier = Modifier.semantics { heading() },
+            )
+            Spacer(Modifier.weight(1f))
+            TryButton("Try shot", !busy, onShot)
+            TryButton("Try reload", !busy, onReload)
+        }
+        Spacer(Modifier.weight(1f))
+        Column(
+            Modifier.fillMaxWidth()
+                .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to StageBlack.copy(alpha = 0.92f), 1f to StageBlack)),
+        ) {
+            Row(Modifier.selectableGroup().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (entry in Part.entries) if (entry == Part.GUN || loadout.gun.customizable) {
+                    PartTab(entry.title, entry == part) { chosenPart = entry }
+                }
+            }
+            AnimatedContent(
+                part, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(90)) }, label = "part",
+            ) { shown -> OptionRow(options(shown, settings), onChange) }
+        }
+    }
+}
+
+private fun options(part: Part, settings: GameSettings): List<Option> {
+    val current = settings.loadout
+    fun zoom(sight: Sight) = (if (sight.zoom % 1f == 0f) "${sight.zoom.toInt()}" else "${sight.zoom}") + "x zoom"
+    return when (part) {
+        Part.GUN -> Gun.entries.map { Option(it.title, it.picture, it == current.gun, settings.loadouts.getValue(it)) }
+        Part.FINISH -> Finish.entries.map { Option(it.title, it.picture ?: current.gun.picture, it == current.finish, current.copy(finish = it)) }
+        Part.MUZZLE -> Muzzle.entries.map { Option(it.title, it.picture, it == current.muzzle, current.copy(muzzle = it)) }
+        Part.SIGHT -> Sight.entries.map { Option(it.title, it.picture, it == current.sight, current.copy(sight = it), zoom(it)) }
+    }
+}
+
+@Composable
+private fun TryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+    TextButton(onClick, Modifier.heightIn(min = 48.dp), enabled) {
+        Text(
+            text, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+            color = if (enabled) AltPalette.ChampagneGold else AltPalette.WarmOffWhite.copy(alpha = 0.4f),
+        )
+    }
+}
+
+@Composable
+private fun PartTab(text: String, chosen: Boolean, onClick: () -> Unit) {
+    val ink by animateColorAsState(if (chosen) AltPalette.WarmOffWhite else StageMuted.copy(alpha = 0.72f), label = "tab")
+    val line by animateDpAsState(if (chosen) 28.dp else 0.dp, label = "line")
+    Column(
+        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).selectable(chosen, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = ink)
+        Box(Modifier.offset(y = 4.dp).width(line).height(2.5.dp).clip(RoundedCornerShape(2.dp)).background(AltPalette.ChampagneGold))
+    }
+}
+
+@Composable
+private fun OptionRow(options: List<Option>, onChange: (Loadout) -> Unit) {
+    val list = rememberLazyListState((options.indexOfFirst { it.chosen } - 1).coerceAtLeast(0))
+    LazyRow(
+        Modifier.fillMaxWidth().selectableGroup(),
+        state = list,
+        contentPadding = PaddingValues(start = 28.dp, end = 28.dp, top = 6.dp, bottom = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) { items(options, key = { it.title }) { OptionCard(it) { onChange(it.result) } } }
+}
+
+@Composable
+private fun OptionCard(option: Option, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    val edge by animateColorAsState(if (option.chosen) AltPalette.ChampagneGold else Color(0xFF35312B), label = "edge")
+    val pattern = option.picture?.startsWith("skins/") == true
+    Column(
+        Modifier.width(138.dp).clip(shape).background(Color(0xFF1C1A17))
+            .border(if (option.chosen) 2.dp else 1.dp, edge, shape)
+            .selectable(option.chosen, role = Role.RadioButton, onClick = onClick),
+    ) {
+        Box(Modifier.fillMaxWidth().height(58.dp), contentAlignment = Alignment.Center) {
+            picture(option.picture)?.let {
+                Image(
+                    it, null,
+                    Modifier.fillMaxSize().padding(if (pattern) 0.dp else 7.dp),
+                    contentScale = if (pattern) ContentScale.Crop else ContentScale.Fit,
+                )
+            } ?: if (option.picture == null) {
+                Box(Modifier.width(22.dp).height(2.dp).background(StageMuted.copy(alpha = 0.5f)))
+            } else Unit
+        }
+        Column(Modifier.padding(horizontal = 11.dp, vertical = 7.dp)) {
+            Text(
+                option.title, style = MaterialTheme.typography.labelLarge, color = AltPalette.WarmOffWhite,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            option.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = StageMuted, maxLines = 1) }
+        }
+    }
+}
+
+/** A small picture from the app's assets, decoded away from the screen's thread. */
+@Composable
+private fun picture(path: String?): ImageBitmap? {
+    val assets = LocalContext.current.assets
+    val image by produceState<ImageBitmap?>(null, path) {
+        value = path?.let {
+            withContext(Dispatchers.IO) { assets.open(it).use(BitmapFactory::decodeStream)?.asImageBitmap() }
+        }
+    }
+    return image
+}

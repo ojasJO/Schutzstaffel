@@ -1,24 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ALT REALITY</string>
-    <string name="game_tagline">Touch Grass Without Going AFK</string>
-    <string name="step_gather">Gather in one room</string>
-    <string name="step_aim">Aim with your camera</string>
-    <string name="step_hit">Hit what you can see</string>
+    <string name="game_tagline">Touch grass without going AFK</string>
     <string name="play_together">Play together</string>
     <string name="menu_practice">Practice</string>
+    <string name="customise">Change gun</string>
     <string name="how_to_play">How to play</string>
     <string name="settings">Settings</string>
-    <string name="guns">Guns</string>
-    <string name="gun_collection">Gun collection</string>
-    <string name="gun_collection_note">Looks and sound only. Every gun plays by the same rules.</string>
     <string name="camera_check">Practice</string>
     <string name="back">Back</string>
-    <string name="skip">Skip</string>
-    <string name="get_started">Get started</string>
-    <string name="next">Next</string>
-    <string name="intro_eyebrow">WELCOME TO</string>
-    <string name="intro_body">A quiet, local camera game built for the space you are already in. No accounts, no cloud, no extra hardware.</string>
     <string name="local_unavailable">Local rooms are unavailable in this build.</string>
     <string name="internet_unavailable">Internet rooms are unavailable in this build.</string>
     <string name="app_settings">Open app settings</string>

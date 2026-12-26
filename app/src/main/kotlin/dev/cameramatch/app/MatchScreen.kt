@@ -16,10 +16,8 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,8 +33,6 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowCompat
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -54,6 +50,7 @@ import dev.cameramatch.camera.CameraSession
 import dev.cameramatch.camera.CameraStatus
 import dev.cameramatch.lan.LanInvitation
 import dev.cameramatch.lan.LanQr
+import dev.cameramatch.presentation.Sight
 import dev.cameramatch.presentation.WeaponLayer
 import dev.cameramatch.protocol.MatchMode
 import dev.cameramatch.protocol.RoomPhase
@@ -112,6 +109,8 @@ internal fun MatchScreen(
     val phase = state?.phase
     val round = phase == RoomPhase.ROOM_PHASE_ACTIVE || phase == RoomPhase.ROOM_PHASE_COUNTDOWN
     val showCamera = foreground && permission == CameraPermission.Granted && phase in CameraPhases
+    val loadout = settings.loadout
+    var wantsAim by remember { mutableStateOf(false) }
 
     DisposableEffect(activity, client) {
         val lifecycle = LifecycleEventObserver { _, event ->
@@ -166,7 +165,7 @@ internal fun MatchScreen(
     }
 
     if (scanning && permission == CameraPermission.Granted && client.welcome == null) {
-        AltRealityHudTheme {
+        AltRealityTheme {
             Box(Modifier.fillMaxSize().background(AltPalette.SoftBlack)) {
                 InviteScanner(activity) {
                     scanning = false
@@ -195,12 +194,9 @@ internal fun MatchScreen(
         return
     }
 
-    val connectingMenu = client.welcome == null && !round && !showCamera
-    val lightMenu = connectingMenu || (!showCamera && !round)
-
-    RoomSurface(lightMenu = lightMenu) {
+    RoomSurface {
         Box(Modifier.fillMaxSize()) {
-            if (lightMenu) MenuBackdrop(showArchitecturalArt = false) {}
+            if (!showCamera && !round) MenuBackdrop {}
             if (showCamera) {
                 MatchCamera(activity, frames, groupMode, onSession = {
                     cameraSession = it
@@ -254,10 +250,15 @@ internal fun MatchScreen(
                 }
                 val hitEvent = if (client.damageEvent?.shooterSlot == own.slot) client.hitEventId else 0L
                 val reloading = own.hasReloadUntilMs() && own.reloadUntilMs > authorityNow
+                val canAim = showCamera && client.connected && !state.hasPausedAtMs() && own.health > 0 && !reloading && !menu
+                // Reloading or being out of the round lowers the gun. The player aims again when ready.
+                LaunchedEffect(canAim) { if (!canAim) wantsAim = false }
+                val aiming = wantsAim && canAim
+                val aim = aimProgress(aiming, loadout.sight, cameraSession, settings.reducedMotion)
                 if (showCamera && !state.hasPausedAtMs() && client.connected) {
                     WeaponLayer(
                         modifier = Modifier.fillMaxSize(),
-                        gun = settings.gun,
+                        loadout = loadout,
                         mirrored = settings.mirrored,
                         reducedMotion = settings.reducedMotion || reduceEffects,
                         volume = settings.volume,
@@ -267,6 +268,7 @@ internal fun MatchScreen(
                         damage = if (client.damageEvent?.targetSlot == own.slot) client.hitEventId else 0L,
                         reloadEnd = if (reloading) now + (own.reloadUntilMs - authorityNow) else 0L,
                         alive = own.health > 0,
+                        aiming = aiming,
                     )
                 }
                 RoundHud(
@@ -291,6 +293,11 @@ internal fun MatchScreen(
                     firingAllowed = firingAllowed,
                     hitEvent = hitEvent,
                     mirrored = settings.mirrored,
+                    sight = loadout.sight,
+                    aim = aim,
+                    aiming = aiming,
+                    canAim = canAim,
+                    onAim = { wantsAim = !wantsAim },
                     onFire = shoot,
                     onReload = client::reload,
                     onMenu = { menu = true },
@@ -409,7 +416,6 @@ internal fun MatchScreen(
                                     evalNanos = evalNanos,
                                     maxFrameAge = effectiveMaxFrameAge,
                                     evaluated = evaluated,
-                                    darkSurface = true,
                                 )
                             }
                         }
@@ -450,17 +456,9 @@ internal fun MatchScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                if (lightMenu) {
-                                    BackLinkButton(text = "Leave room", onClick = goHome)
-                                } else {
-                                    HudPill(padding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
-                                        TextButton(onClick = goHome, modifier = Modifier.heightIn(min = 36.dp)) {
-                                            Text("Leave room", color = AltPalette.WarmOffWhite)
-                                        }
-                                    }
-                                }
+                                BackLinkButton(text = "Leave room", onClick = goHome)
                                 if (phase != RoomPhase.ROOM_PHASE_RESULTS) {
-                                    FlowStepBar(currentStep = stepIndex, darkSurface = !lightMenu)
+                                    FlowStepBar(currentStep = stepIndex)
                                 }
                             }
                         }
@@ -482,13 +480,13 @@ internal fun MatchScreen(
                             }
                         } else if (state != null) {
                             if (client.status.isNotEmpty()) {
-                                StatusBanner(text = client.status, darkSurface = !lightMenu)
+                                StatusBanner(text = client.status)
                             }
                             val owner = state.ownerSlot == own?.slot
-                            val cardColor = if (lightMenu) AltPalette.WarmCard else AltPalette.HudSurfaceStrong
-                            val cardBorder = if (lightMenu) AltPalette.WarmBorder else AltPalette.HudBorder
-                            val ink = if (lightMenu) AltPalette.SoftBlack else AltPalette.WarmOffWhite
-                            val inkMuted = if (lightMenu) AltPalette.SoftInkMuted else Color(0xFFC9C1B4)
+                            val cardColor = AltPalette.HudSurfaceStrong
+                            val cardBorder = AltPalette.HudBorder
+                            val ink = AltPalette.WarmOffWhite
+                            val inkMuted = Color(0xFFC9C1B4)
 
                             Surface(
                                 modifier = Modifier
@@ -550,11 +548,11 @@ internal fun MatchScreen(
                                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                         verticalAlignment = Alignment.CenterVertically,
                                                     ) {
-                                                        client.invitation?.let { InviteDisplay(it, darkSurface = !lightMenu) }
+                                                        client.invitation?.let { InviteDisplay(it) }
                                                         client.welcome?.takeIf { it.hasRoomLocator() }?.let {
                                                             Surface(
                                                                 shape = RoundedCornerShape(999.dp),
-                                                                color = if (lightMenu) AltPalette.WarmElevated else Color(0xFF26231E),
+                                                                color = Color(0xFF26231E),
                                                             ) {
                                                                 Text(
                                                                     "Code ${it.roomLocator}",
@@ -569,7 +567,7 @@ internal fun MatchScreen(
                                                     client.admission?.let { request ->
                                                         Surface(
                                                             shape = RoundedCornerShape(12.dp),
-                                                            color = if (lightMenu) AltPalette.WarmElevated else Color(0xFF26231E),
+                                                            color = Color(0xFF26231E),
                                                             border = BorderStroke(1.dp, AltPalette.ChampagneGold.copy(alpha = 0.45f)),
                                                         ) {
                                                             Row(
@@ -581,10 +579,7 @@ internal fun MatchScreen(
                                                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                                     Button(
                                                                         onClick = { client.approve(true) },
-                                                                        colors = if (lightMenu) primaryPillColors() else ButtonDefaults.buttonColors(
-                                                                            containerColor = AltPalette.ChampagneGold,
-                                                                            contentColor = AltPalette.SoftBlack,
-                                                                        ),
+                                                                        colors = primaryPillColors(),
                                                                         shape = RoundedCornerShape(999.dp),
                                                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
                                                                         modifier = Modifier.height(30.dp),
@@ -659,7 +654,7 @@ internal fun MatchScreen(
                                                         Text(
                                                             modelFailure ?: if (cameraWarmedUp) "Camera and local model ready." else "Warming up camera and model…",
                                                             style = MaterialTheme.typography.bodySmall,
-                                                            color = if (modelFailure != null) (if (lightMenu) AltPalette.MutedRedLight else AltPalette.MutedRedDark) else inkMuted,
+                                                            color = if (modelFailure != null) AltPalette.MutedRedDark else inkMuted,
                                                         )
                                                         Button(
                                                             onClick = {
@@ -671,10 +666,7 @@ internal fun MatchScreen(
                                                             },
                                                             enabled = own?.ready == true || cameraWarmedUp,
                                                             shape = RoundedCornerShape(999.dp),
-                                                            colors = if (lightMenu) primaryPillColors() else ButtonDefaults.buttonColors(
-                                                                containerColor = AltPalette.ChampagneGold,
-                                                                contentColor = AltPalette.SoftBlack,
-                                                            ),
+                                                            colors = primaryPillColors(),
                                                             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
                                                         ) {
                                                             Text(if (own?.ready == true) "Cancel ready" else "Ready")
@@ -833,10 +825,9 @@ private fun CalibrationContent(
     evalNanos: Long,
     maxFrameAge: Long,
     evaluated: ReticleResult,
-    darkSurface: Boolean,
 ) {
-    val ink = if (darkSurface) AltPalette.WarmOffWhite else AltPalette.SoftBlack
-    val inkMuted = if (darkSurface) Color(0xFFC9C1B4) else AltPalette.SoftInkMuted
+    val ink = AltPalette.WarmOffWhite
+    val inkMuted = Color(0xFFC9C1B4)
 
     if (!groupMode) {
         Text(
@@ -941,7 +932,7 @@ private fun CalibrationContent(
 }
 
 @Composable
-private fun FlowStepBar(currentStep: Int, darkSurface: Boolean) {
+private fun FlowStepBar(currentStep: Int) {
     val steps = listOf("Connect", "Invite", "Ready", "Calibrate")
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -962,8 +953,7 @@ private fun FlowStepBar(currentStep: Int, darkSurface: Boolean) {
                         .background(
                             when {
                                 active || completed -> AltPalette.ChampagneGold
-                                darkSurface -> AltPalette.WarmOffWhite.copy(alpha = 0.25f)
-                                else -> AltPalette.WarmBorder
+                                else -> AltPalette.WarmOffWhite.copy(alpha = 0.25f)
                             }
                         )
                 )
@@ -972,10 +962,8 @@ private fun FlowStepBar(currentStep: Int, darkSurface: Boolean) {
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                     color = when {
-                        active && darkSurface -> AltPalette.WarmOffWhite
-                        active -> AltPalette.SoftBlack
-                        darkSurface -> AltPalette.WarmOffWhite.copy(alpha = 0.5f)
-                        else -> AltPalette.SoftInkMuted.copy(alpha = 0.65f)
+                        active -> AltPalette.WarmOffWhite
+                        else -> AltPalette.WarmOffWhite.copy(alpha = 0.6f)
                     },
                 )
             }
@@ -984,32 +972,26 @@ private fun FlowStepBar(currentStep: Int, darkSurface: Boolean) {
 }
 
 @Composable
-private fun StatusBanner(text: String, darkSurface: Boolean) {
+private fun StatusBanner(text: String) {
     Surface(
         modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp),
         shape = RoundedCornerShape(14.dp),
-        color = if (darkSurface) AltPalette.HudSurfaceStrong else AltPalette.WarmCard,
-        border = BorderStroke(1.dp, if (darkSurface) AltPalette.HudBorder else AltPalette.ChampagneGold.copy(alpha = 0.55f)),
+        color = AltPalette.HudSurfaceStrong,
+        border = BorderStroke(1.dp, AltPalette.HudBorder),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.bodySmall,
-            color = if (darkSurface) AltPalette.WarmOffWhite else AltPalette.SoftBlack,
+            color = AltPalette.WarmOffWhite,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
         )
     }
 }
 
 @Composable
-private fun RoomSurface(lightMenu: Boolean, content: @Composable () -> Unit) {
-    if (lightMenu) {
-        AltRealityMenuTheme {
-            Surface(Modifier.fillMaxSize(), color = AltPalette.WarmOffWhite, content = content)
-        }
-    } else {
-        AltRealityHudTheme {
-            Surface(Modifier.fillMaxSize(), color = AltPalette.SoftBlack, content = content)
-        }
+private fun RoomSurface(content: @Composable () -> Unit) {
+    AltRealityTheme {
+        Surface(Modifier.fillMaxSize(), color = AltPalette.SoftBlack, content = content)
     }
 }
 
@@ -1052,7 +1034,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                             onClick = { client.dedicated(host.trim(), port.toIntOrNull() ?: 0, code.trim()) },
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier.heightIn(min = 44.dp),
-                        ) { Text("Join", color = AltPalette.SoftBlack) }
+                        ) { Text("Join", color = AltPalette.WarmOffWhite) }
                     }
                 }
             }
@@ -1079,7 +1061,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                     Text(
                                         "Host a room",
                                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 22.sp),
-                                        color = AltPalette.SoftBlack,
+                                        color = AltPalette.WarmOffWhite,
                                     )
                                 }
                                 Text(
@@ -1140,7 +1122,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                     Text(
                                         "Join a room",
                                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 22.sp),
-                                        color = AltPalette.SoftBlack,
+                                        color = AltPalette.WarmOffWhite,
                                     )
                                 }
                                 Text(
@@ -1173,7 +1155,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                             .weight(1f)
                                             .height(38.dp)
                                             .clip(RoundedCornerShape(999.dp))
-                                            .background(AltPalette.WarmOffWhite)
+                                            .background(AltPalette.WarmElevated)
                                             .border(1.dp, AltPalette.WarmBorder, RoundedCornerShape(999.dp))
                                             .padding(horizontal = 14.dp),
                                         contentAlignment = Alignment.CenterStart,
@@ -1190,8 +1172,8 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                             value = text,
                                             onValueChange = { text = it },
                                             singleLine = true,
-                                            textStyle = MaterialTheme.typography.bodySmall.copy(color = AltPalette.SoftBlack),
-                                            cursorBrush = SolidColor(AltPalette.SoftBlack),
+                                            textStyle = MaterialTheme.typography.bodySmall.copy(color = AltPalette.WarmOffWhite),
+                                            cursorBrush = SolidColor(AltPalette.WarmOffWhite),
                                             modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
@@ -1201,7 +1183,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                         shape = RoundedCornerShape(999.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (invite != null) AltPalette.SoftBlack else AltPalette.WarmBorder,
+                                            if (invite != null) AltPalette.WarmOffWhite else AltPalette.WarmBorder,
                                         ),
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                                         modifier = Modifier.height(38.dp),
@@ -1209,7 +1191,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                         Text(
                                             "Join",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = if (invite != null) AltPalette.SoftBlack else AltPalette.SoftInkMuted,
+                                            color = if (invite != null) AltPalette.WarmOffWhite else AltPalette.SoftInkMuted,
                                         )
                                     }
                                 }
@@ -1251,12 +1233,12 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = AltPalette.WarmCard,
-                border = BorderStroke(1.dp, AltPalette.MutedRedLight.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, AltPalette.MutedRedDark.copy(alpha = 0.45f)),
             ) {
                 Text(
                     statusText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = AltPalette.MutedRedLight,
+                    color = AltPalette.MutedRedDark,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
                 )
             }
@@ -1265,7 +1247,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
 }
 
 @Composable
-private fun InviteDisplay(invite: LanInvitation, darkSurface: Boolean) {
+private fun InviteDisplay(invite: LanInvitation) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton(
         onClick = { open = true },
@@ -1277,7 +1259,7 @@ private fun InviteDisplay(invite: LanInvitation, darkSurface: Boolean) {
         Text(
             "Share invitation",
             style = MaterialTheme.typography.labelMedium,
-            color = if (darkSurface) AltPalette.WarmOffWhite else AltPalette.SoftBlack,
+            color = AltPalette.WarmOffWhite,
         )
     }
     if (!open) return
@@ -1286,7 +1268,7 @@ private fun InviteDisplay(invite: LanInvitation, darkSurface: Boolean) {
     AlertDialog(
         onDismissRequest = { open = false },
         containerColor = AltPalette.WarmCard,
-        titleContentColor = AltPalette.SoftBlack,
+        titleContentColor = AltPalette.WarmOffWhite,
         textContentColor = AltPalette.SoftInkMuted,
         shape = RoundedCornerShape(22.dp),
         title = { Text("Room invitation", style = MaterialTheme.typography.titleLarge) },
@@ -1428,12 +1410,13 @@ private fun MatchCamera(
     AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
 }
 
+/** The controls of a round. Practice has no [health] and no [seconds] to show. */
 @Composable
-private fun RoundHud(
-    health: Int,
+internal fun RoundHud(
+    health: Int?,
     ammo: Int,
     eliminations: Int,
-    seconds: Long,
+    seconds: Long?,
     status: String?,
     reloading: Boolean,
     reticle: ReticleResult,
@@ -1441,9 +1424,14 @@ private fun RoundHud(
     firingAllowed: Boolean,
     hitEvent: Long,
     mirrored: Boolean,
+    sight: Sight,
+    aim: State<Float>,
+    aiming: Boolean,
+    canAim: Boolean,
+    onAim: () -> Unit,
     onFire: () -> Unit,
     onReload: () -> Unit,
-    onMenu: () -> Unit,
+    onMenu: (() -> Unit)?,
 ) {
     var held by remember { mutableStateOf(false) }
     var confirmed by remember { mutableStateOf(false) }
@@ -1464,50 +1452,11 @@ private fun RoundHud(
         }
     }
     Box(Modifier.fillMaxSize()) {
-        // Minimal editorial crosshair with subtle champagne-gold corner brackets.
-        Canvas(Modifier.fillMaxSize()) {
-            val active = reticle == ReticleResult.VISIBLE_PERSON
-            val lineColor = when {
-                active && protected -> AltPalette.WarmOffWhite.copy(alpha = 0.65f)
-                active -> AltPalette.ChampagneGold
-                else -> AltPalette.WarmOffWhite
-            }
-            val bracketColor = if (active && !protected) AltPalette.ChampagneGold else AltPalette.ChampagneGold.copy(alpha = 0.48f)
-            val width = 1.8.dp.toPx()
-            val span = 12.dp.toPx()
-            val gap = 4.5.dp.toPx()
-            drawLine(lineColor, Offset(center.x - span, center.y), Offset(center.x - gap, center.y), width, StrokeCap.Round)
-            drawLine(lineColor, Offset(center.x + gap, center.y), Offset(center.x + span, center.y), width, StrokeCap.Round)
-            drawLine(lineColor, Offset(center.x, center.y - span), Offset(center.x, center.y - gap), width, StrokeCap.Round)
-            drawLine(lineColor, Offset(center.x, center.y + gap), Offset(center.x, center.y + span), width, StrokeCap.Round)
-            drawCircle(lineColor, radius = 1.6.dp.toPx(), center = center)
-
-            // Four subtle inward corner brackets
-            val boxR = 22.dp.toPx()
-            val seg = 7.dp.toPx()
-            val bs = 1.3.dp.toPx()
-            drawLine(bracketColor, Offset(center.x - boxR, center.y - boxR), Offset(center.x - boxR + seg, center.y - boxR), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x - boxR, center.y - boxR), Offset(center.x - boxR, center.y - boxR + seg), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x + boxR, center.y - boxR), Offset(center.x + boxR - seg, center.y - boxR), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x + boxR, center.y - boxR), Offset(center.x + boxR, center.y - boxR + seg), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x - boxR, center.y + boxR), Offset(center.x - boxR + seg, center.y + boxR), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x - boxR, center.y + boxR), Offset(center.x - boxR, center.y + boxR - seg), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x + boxR, center.y + boxR), Offset(center.x + boxR - seg, center.y + boxR), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x + boxR, center.y + boxR), Offset(center.x + boxR, center.y + boxR - seg), bs, StrokeCap.Round)
-
-            if (confirmed) {
-                val hs = 10.dp.toPx()
-                val hg = 4.dp.toPx()
-                drawLine(AltPalette.ChampagneGold, Offset(center.x - hs, center.y - hs), Offset(center.x - hg, center.y - hg), 2.2.dp.toPx(), StrokeCap.Round)
-                drawLine(AltPalette.ChampagneGold, Offset(center.x + hg, center.y + hg), Offset(center.x + hs, center.y + hs), 2.2.dp.toPx(), StrokeCap.Round)
-                drawLine(AltPalette.ChampagneGold, Offset(center.x + hs, center.y - hs), Offset(center.x + hg, center.y - hg), 2.2.dp.toPx(), StrokeCap.Round)
-                drawLine(AltPalette.ChampagneGold, Offset(center.x - hg, center.y + hg), Offset(center.x - hs, center.y + hs), 2.2.dp.toPx(), StrokeCap.Round)
-            }
-        }
+        AimPicture(sight, aim, reticle == ReticleResult.VISIBLE_PERSON, protected, confirmed)
 
         Box(Modifier.fillMaxSize().safeDrawingPadding().padding(14.dp)) {
             // Top-left: Health pill
-            HudPill(
+            if (health != null) HudPill(
                 modifier = Modifier.align(Alignment.TopStart),
                 accentBorder = true,
                 padding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -1529,7 +1478,7 @@ private fun RoundHud(
             }
 
             // Top-center: Match timer pill
-            HudPill(
+            if (seconds != null) HudPill(
                 modifier = Modifier.align(Alignment.TopCenter),
                 padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
             ) {
@@ -1555,7 +1504,7 @@ private fun RoundHud(
                         )
                     }
                 }
-                Box(
+                if (onMenu != null) Box(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
@@ -1618,6 +1567,13 @@ private fun RoundHud(
                     }
                 }
             }
+
+            // Opposite the Fire button, so that one thumb aims while the other fires.
+            AimButton(
+                sight, aiming, canAim,
+                Modifier.align(if (mirrored) Alignment.BottomEnd else Alignment.BottomStart).padding(bottom = 74.dp),
+                onAim,
+            )
 
             // Bottom-right (or left if mirrored): Large circular Fire button + Reload pill button
             Row(
