@@ -40,6 +40,12 @@ internal class PracticeGun(val spec: WeaponSpec) {
         if (canReload) reloadEnd = now + spec.reloadStepMs
     }
 
+    fun reset() {
+        ammo = spec.magazine
+        reloadEnd = 0L
+        nextFireAt = 0L
+    }
+
     fun finishReload() {
         ammo = if (spec.loadsSingleRounds) ammo + 1 else spec.magazine
         reloadEnd = if (ammo < spec.magazine) reloadEnd + spec.reloadStepMs else 0
