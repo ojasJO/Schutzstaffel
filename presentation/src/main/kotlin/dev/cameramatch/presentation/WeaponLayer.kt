@@ -42,6 +42,7 @@ fun WeaponLayer(
     range: RangeScene? = null,
     reloadDurationMs: Long = RELOAD_MS,
     strongHaptics: Boolean = false,
+    rendering: Boolean = true,
 ) {
     val gun = loadout.gun
     val context = LocalContext.current
@@ -98,7 +99,7 @@ fun WeaponLayer(
         update = { projector ->
             projector.visibility = if (alive) View.VISIBLE else View.INVISIBLE
             projector.loadout = loadout
-            projector.active = alive
+            projector.active = alive && rendering
             projector.left = mirrored
             projector.motion = !reducedMotion
             projector.reloadEnd = reloadEnd

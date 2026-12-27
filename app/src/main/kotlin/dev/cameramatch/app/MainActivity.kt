@@ -169,72 +169,78 @@ private fun GameShell(
     val goRange = { navigate(Route.Range) }
     BackHandler(enabled = route != Route.Home) { if (route == Route.CameraCheck) goRange() else goHome() }
 
-    if (route == Route.CameraCheck && cameraPermission == CameraPermission.Granted) {
-        CameraDiagnostic(activity, goHome, goRange)
-        return
-    }
-    if (BuildConfig.DEBUG && route == Route.MockMatch) {
-        MockMatchScreen(onExit = goHome)
-        return
-    }
-    if (route == Route.Local) {
-        MatchScreen(
-            activity = activity,
-            online = false,
-            permission = cameraPermission,
-            requestCamera = requestCamera,
-            openSettings = openSettings,
-            goHome = goHome,
-            onOpenMock = if (BuildConfig.DEBUG) ({ route = Route.MockMatch }) else null,
+    val stageVisible = route == Route.Home || route == Route.Loadout
+    Box(Modifier.fillMaxSize()) {
+        // The stage owns its TextureView for the lifetime of the shell.
+        MenuStage(
+            context = activity,
+            settings = settings,
+            visible = stageVisible,
+            loadoutOpen = route == Route.Loadout,
+            onLoadout = { navigate(Route.Loadout) },
+            onHome = goHome,
+            onPlay = { navigate(Route.Local) },
+            onPractice = goRange,
+            onGuide = { navigate(Route.Guide) },
+            onSettings = { navigate(Route.Settings) },
         )
-        return
-    }
 
-    if (route == Route.Range) {
-        RangeScreen(activity, onBack = goHome, onCamera = { navigate(Route.CameraCheck) })
-        return
-    }
-
-    updateTransition(route, label = "route").AnimatedContent(
-        transitionSpec = {
-            val time = if (settings.reducedMotion) 0 else 220
-            val shift = if (settings.reducedMotion) 0 else if (targetState == Route.Home) -1 else 1
-            (fadeIn(tween(time)) + slideInHorizontally(tween(time)) { it * shift / 12 }) togetherWith
-                (fadeOut(tween(time)) + slideOutHorizontally(tween(time)) { -it * shift / 12 }) using SizeTransform(clip = false)
-        },
-        // Home and the loadout are one stage, so the gun glides between them instead of fading.
-        contentKey = { if (it == Route.Loadout) Route.Home else it },
-    ) { active ->
-        if (active == Route.Home || active == Route.Loadout) {
-            MenuStage(
-                context = activity,
-                loadoutOpen = route == Route.Loadout,
-                onLoadout = { navigate(Route.Loadout) },
-                onHome = goHome,
-                onPlay = { navigate(Route.Local) },
-                onPractice = goRange,
-                onGuide = { navigate(Route.Guide) },
-                onSettings = { navigate(Route.Settings) },
+        if (route == Route.CameraCheck && cameraPermission == CameraPermission.Granted) {
+            CameraDiagnostic(activity, goHome, goRange)
+            return@Box
+        }
+        if (BuildConfig.DEBUG && route == Route.MockMatch) {
+            MockMatchScreen(onExit = goHome)
+            return@Box
+        }
+        if (route == Route.Local) {
+            MatchScreen(
+                activity = activity,
+                online = false,
+                permission = cameraPermission,
+                requestCamera = requestCamera,
+                openSettings = openSettings,
+                goHome = goHome,
+                onOpenMock = if (BuildConfig.DEBUG) ({ route = Route.MockMatch }) else null,
             )
-        } else MenuBackdrop {
-            Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-                when (active) {
-                    Route.Guide -> HowToPlayScreen(onBack = goHome)
-                    Route.Settings -> SubScreenFrame(
-                        title = stringResource(R.string.settings),
-                        centered = true,
-                        onBack = goHome,
-                    ) {
-                        GameSettingsPanel(activity)
+            return@Box
+        }
+
+        if (route == Route.Range) {
+            RangeScreen(activity, onBack = goHome, onCamera = { navigate(Route.CameraCheck) })
+            return@Box
+        }
+
+        updateTransition(route, label = "route").AnimatedContent(
+            transitionSpec = {
+                val time = if (settings.reducedMotion) 0 else 220
+                val shift = if (settings.reducedMotion) 0 else if (targetState == Route.Home) -1 else 1
+                (fadeIn(tween(time)) + slideInHorizontally(tween(time)) { it * shift / 12 }) togetherWith
+                    (fadeOut(tween(time)) + slideOutHorizontally(tween(time)) { -it * shift / 12 }) using SizeTransform(clip = false)
+            },
+            // Home and the loadout are one stage, so the gun glides between them instead of fading.
+            contentKey = { if (it == Route.Loadout) Route.Home else it },
+        ) { active ->
+            if (active != Route.Home && active != Route.Loadout) MenuBackdrop {
+                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    when (active) {
+                        Route.Guide -> HowToPlayScreen(onBack = goHome)
+                        Route.Settings -> SubScreenFrame(
+                            title = stringResource(R.string.settings),
+                            centered = true,
+                            onBack = goHome,
+                        ) {
+                            GameSettingsPanel(activity)
+                        }
+                        Route.CameraCheck -> SubScreenFrame(
+                            title = stringResource(R.string.camera_check),
+                            subtitle = "Test aiming and camera readiness before joining a match.",
+                            onBack = goRange,
+                        ) {
+                            CameraPermissionCard(cameraPermission, requestCamera, openSettings)
+                        }
+                        else -> Unit
                     }
-                    Route.CameraCheck -> SubScreenFrame(
-                        title = stringResource(R.string.camera_check),
-                        subtitle = "Test aiming and camera readiness before joining a match.",
-                        onBack = goRange,
-                    ) {
-                        CameraPermissionCard(cameraPermission, requestCamera, openSettings)
-                    }
-                    else -> Unit
                 }
             }
         }

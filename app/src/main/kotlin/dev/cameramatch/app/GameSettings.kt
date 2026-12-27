@@ -101,7 +101,7 @@ internal fun gameSettings(context: Context): GameSettings {
                 strongHaptics = saved[strongerHapticKey] ?: false,
                 loaded = true,
             )
-        }.catch { if (it is IOException) emit(GameSettings(loaded = true)) else throw it }.onEach { latest = it }
+        }.catch { if (it is IOException) emit(latest.takeIf { it.loaded } ?: GameSettings(loaded = true)) else throw it }.onEach { latest = it }
     }
     return flow.collectAsState(initial = latest).value
 }

@@ -102,6 +102,8 @@ private val TallLoadout = Place(0.5f, 0.32f, 1f, 0.40f)
 @Composable
 internal fun MenuStage(
     context: Context,
+    settings: GameSettings,
+    visible: Boolean,
     loadoutOpen: Boolean,
     onLoadout: () -> Unit,
     onHome: () -> Unit,
@@ -110,7 +112,6 @@ internal fun MenuStage(
     onGuide: () -> Unit,
     onSettings: () -> Unit,
 ) {
-    val settings = gameSettings(context)
     val still = settings.reducedMotion
     val scope = rememberCoroutineScope()
     val turn = remember { Animatable(0f) }
@@ -132,7 +133,9 @@ internal fun MenuStage(
     )
     AltRealityTheme {
         BoxWithConstraints(
-            Modifier.fillMaxSize().background(StageBlack).pointerInput(still) {
+            Modifier.fillMaxSize().graphicsLayer { alpha = if (visible) 1f else 0f }
+                .background(StageBlack).pointerInput(still, visible) {
+                if (!visible) return@pointerInput
                 val speed = VelocityTracker()
                 val perPixel = 220f / size.width.coerceAtLeast(1)
                 detectHorizontalDragGestures(
@@ -154,7 +157,7 @@ internal fun MenuStage(
             val wide = maxWidth >= 600.dp && maxWidth > maxHeight
             val home = if (wide) WideHome else TallHome
             val loadout = if (wide) WideLoadout else TallLoadout
-            StageBackdrop(home, loadout, wide, open, entry.asState(), turn.asState())
+            if (visible) StageBackdrop(home, loadout, wide, open, entry.asState(), turn.asState())
             if (settings.loaded) WeaponLayer(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     val place = open.value
@@ -174,7 +177,9 @@ internal fun MenuStage(
                 reloadEnd = reloadEnd,
                 reloadDurationMs = settings.gun.spec.reloadMs,
                 showcase = { turn.value },
+                rendering = visible,
             )
+            if (!visible) return@BoxWithConstraints
             val shift = if (still) 0 else 1
             AnimatedVisibility(
                 !loadoutOpen,

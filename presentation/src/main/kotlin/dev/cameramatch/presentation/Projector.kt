@@ -25,7 +25,7 @@ internal class Projector(context: Context, private val showcase: Boolean, privat
         set(value) {
             if (field == value) return
             field = value
-            if (value) raise()
+            if (value && !showcase) raise()
             if (value && render != null) {
                 lastFrame = 0
                 clock.removeFrameCallback(this)
