@@ -1,94 +1,7 @@
 package dev.cameramatch.vision
 
-import kotlin.math.abs
-import kotlin.math.floor
 import kotlin.math.hypot
-import kotlin.math.max
 import kotlin.math.min
-
-private const val HueBins = 12
-private const val ColorBins = HueBins * 2 + 1
-private const val BrightnessBins = 8
-
-/** An in-memory descriptor of clothing. It has no wire or persistence representation. */
-class TorsoFeature internal constructor(private val histogram: FloatArray) {
-    internal fun distanceTo(other: TorsoFeature): Double {
-        var color = 0.0
-        var brightness = 0.0
-        for (i in 0 until ColorBins) color += abs(histogram[i] - other.histogram[i])
-        for (i in ColorBins until histogram.size) brightness += abs(histogram[i] - other.histogram[i])
-        return (0.7 * color + 0.3 * brightness) / 2
-    }
-
-    companion object {
-        internal fun average(features: List<TorsoFeature>): TorsoFeature {
-            val mean = FloatArray(ColorBins + BrightnessBins)
-            for (feature in features) for (i in mean.indices) mean[i] += feature.histogram[i]
-            for (i in mean.indices) mean[i] /= features.size.toFloat()
-            return TorsoFeature(mean)
-        }
-    }
-}
-
-/**
- * Samples the interior of the visible mask below the expected face region.
- * Pixel access uses mask coordinates and packed RGB values (0x00RRGGBB).
- * Return null from the callback for pixels outside the camera crop.
- */
-fun torsoFeature(mask: PersonMask, colorAt: (x: Int, y: Int) -> Int?): TorsoFeature? {
-    val bounds = visibleBounds(mask) ?: return null
-    if (bounds.width < 12 || bounds.height < 20) return null
-    val left = bounds.left.toInt() + (bounds.width * 0.25).toInt()
-    val right = bounds.left.toInt() + (bounds.width * 0.75).toInt()
-    val top = bounds.top.toInt() + (bounds.height * 0.30).toInt()
-    val bottom = bounds.top.toInt() + (bounds.height * 0.65).toInt()
-    val stride = max(1, min(right - left, bottom - top) / 32)
-    val histogram = FloatArray(ColorBins + BrightnessBins)
-    var examined = 0
-    var samples = 0
-
-    for (y in top until bottom step stride) for (x in left until right step stride) {
-        examined++
-        if (!mask.contains(x, y) || !mask.contains(x - 1, y) || !mask.contains(x + 1, y) ||
-            !mask.contains(x, y - 1) || !mask.contains(x, y + 1)
-        ) continue
-        val rgb = colorAt(x, y) ?: continue
-        addColor(rgb, histogram)
-        samples++
-    }
-    if (samples < 32 || samples < examined * 0.55) return null
-    for (i in histogram.indices) histogram[i] /= samples.toFloat()
-    return TorsoFeature(histogram)
-}
-
-private fun addColor(rgb: Int, histogram: FloatArray) {
-    val red = (rgb ushr 16 and 0xff).toDouble()
-    val green = (rgb ushr 8 and 0xff).toDouble()
-    val blue = (rgb and 0xff).toDouble()
-    val value = maxOf(red, green, blue)
-    val chroma = value - minOf(red, green, blue)
-    val saturation = if (value == 0.0) 0.0 else chroma / value
-    if (saturation < 0.18) {
-        histogram[ColorBins - 1] += 1f
-    } else {
-        val sector = when (value) {
-            red -> (green - blue) / chroma
-            green -> (blue - red) / chroma + 2
-            else -> (red - green) / chroma + 4
-        }
-        val hue = ((sector + 6) % 6) * HueBins / 6
-        val lower = floor(hue).toInt()
-        val highWeight = (hue - lower).toFloat()
-        val saturationOffset = if (saturation < 0.55) 0 else HueBins
-        histogram[saturationOffset + lower] += 1f - highWeight
-        histogram[saturationOffset + (lower + 1) % HueBins] += highWeight
-    }
-    val bin = value / 255 * (BrightnessBins - 1)
-    val lower = floor(bin).toInt()
-    val upper = min(lower + 1, BrightnessBins - 1)
-    histogram[ColorBins + lower] += (1 - (bin - lower)).toFloat()
-    histogram[ColorBins + upper] += (bin - lower).toFloat()
-}
 
 enum class TorsoView { FRONT, SIDE, BACK }
 enum class EnrollmentSample { TRAIN, HELD_OUT }
@@ -182,7 +95,7 @@ class GroupAppearance(
         if (!evaluated.status.ready) return emptyList()
         tracks.values.removeAll { sceneTimeNanos - it.at > MaximumLossNanos }
         val detections = people.mapIndexedNotNull { index, person ->
-            visibleBounds(person.mask)?.let { Detection(index, it, person.feature) }
+            person.mask.bounds?.let { Detection(index, it, person.feature) }
         }
         val blocked = overlapping(detections)
         val scores = tracks.values.associate { track ->
@@ -383,36 +296,4 @@ class GroupAppearance(
         const val MaximumLossNanos = 400_000_000L
         const val MaximumEvidenceGapNanos = 250_000_000L
     }
-}
-
-private data class Bounds(val left: Double, val top: Double, val right: Double, val bottom: Double) {
-    val width get() = right - left
-    val height get() = bottom - top
-    val centerX get() = (left + right) / 2
-    val centerY get() = (top + bottom) / 2
-
-    fun shifted(x: Double, y: Double) = Bounds(left + x, top + y, right + x, bottom + y)
-
-    fun overlap(other: Bounds): Double {
-        val common = max(0.0, min(right, other.right) - max(left, other.left)) *
-            max(0.0, min(bottom, other.bottom) - max(top, other.top))
-        return common / (width * height + other.width * other.height - common)
-    }
-}
-
-private fun visibleBounds(mask: PersonMask): Bounds? {
-    var left = mask.width
-    var top = mask.height
-    var right = -1
-    var bottom = -1
-    for (y in 0 until mask.height) for (x in 0 until mask.width) {
-        if (mask.contains(x, y)) {
-            left = min(left, x)
-            top = min(top, y)
-            right = max(right, x)
-            bottom = max(bottom, y)
-        }
-    }
-    if (right < left || bottom < top) return null
-    return Bounds(left.toDouble(), top.toDouble(), right + 1.0, bottom + 1.0)
 }

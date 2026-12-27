@@ -1204,7 +1204,7 @@ private fun MockCalibrationScreen(
                         modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        if (targetLocked) "Target locked · Ready to confirm"
+                        if (targetLocked) "Player 2 is in view"
                         else "Simulate aiming at Player 2 to unlock",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (targetLocked) AltPalette.ChampagneGold else Color(0xFFC9C1B4),
@@ -1251,7 +1251,7 @@ private fun MockCalibrationScreen(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                         modifier = Modifier.fillMaxWidth().height(38.dp),
                     ) {
-                        Text("Confirm calibration", style = MaterialTheme.typography.labelLarge)
+                        Text("Scan opponent", style = MaterialTheme.typography.labelLarge)
                     }
 
                     OutlinedButton(

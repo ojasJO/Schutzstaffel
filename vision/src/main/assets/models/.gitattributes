@@ -1,2 +1,3 @@
-*.tflite binary
+*.bin binary
+*.param binary
 *-LICENSE.txt text eol=lf

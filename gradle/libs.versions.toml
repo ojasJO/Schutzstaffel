@@ -10,7 +10,7 @@ activity = "1.10.1"
 compose = "2026.06.00"
 junit = "4.13.2"
 camera = "1.5.3"
-litert = "1.4.1"
+ncnn = "20261020"
 protobuf = "4.33.4"
 protobufPlugin = "0.10.1"
 zxing = "3.5.3"
@@ -29,8 +29,7 @@ camera-core = { module = "androidx.camera:camera-core", version.ref = "camera" }
 camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camera" }
 camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camera" }
 camera-view = { module = "androidx.camera:camera-view", version.ref = "camera" }
-litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }
-litert-gpu = { module = "com.google.ai.edge.litert:litert-gpu", version.ref = "litert" }
+ncnn = { module = "com.tencent.ncnn:android", version.ref = "ncnn" }
 protobuf-protoc = { module = "com.google.protobuf:protoc", version.ref = "protobuf" }
 protobuf-javalite = { module = "com.google.protobuf:protobuf-javalite", version.ref = "protobuf" }
 zxing = { module = "com.google.zxing:core", version.ref = "zxing" }

@@ -57,12 +57,13 @@ import dev.cameramatch.protocol.RoomPhase
 import dev.cameramatch.protocol.TeamAssignment
 import dev.cameramatch.vision.EnrollmentSample
 import dev.cameramatch.vision.LocalObservation
-import dev.cameramatch.vision.ObservationMode
 import dev.cameramatch.vision.ObservationRing
+import dev.cameramatch.vision.OpponentLook
+import dev.cameramatch.vision.PersonModel
 import dev.cameramatch.vision.Point
 import dev.cameramatch.vision.ReticleResult
+import dev.cameramatch.vision.ScanHint
 import dev.cameramatch.vision.TorsoView
-import dev.cameramatch.vision.YolactModel
 import dev.cameramatch.vision.assessGroupReticle
 import dev.cameramatch.vision.assessReticle
 import java.util.concurrent.Executors
@@ -100,8 +101,6 @@ internal fun MatchScreen(
     var cameraSession by remember { mutableStateOf<CameraSession?>(null) }
     var lastAnalysis by remember { mutableStateOf<MatchAnalysis?>(null) }
     val frames = remember { ObservationRing() }
-    val delayedHits = remember(activity) { visionCandidate(activity) != null }
-    val maxFrameAge = if (delayedHits) DelayedFrameNanos else LiveFrameNanos
     var lastFreshMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     val state = client.snapshot
@@ -148,20 +147,20 @@ internal fun MatchScreen(
     }
 
     val groupMode = state != null && state.rules.mode != MatchMode.MATCH_MODE_DUEL
-    val effectiveMaxFrameAge = if (groupMode) LiveFrameNanos else maxFrameAge
+    val maxFrameAge = if (groupMode) LiveFrameNanos else DelayedFrameNanos
     val evalNanos = SystemClock.elapsedRealtimeNanos()
     val generation = cameraSession?.previewGeneration
     val analysis = lastAnalysis?.takeIf { it.generation == generation }
     val cameraWarmedUp = showCamera && analysis != null && modelFailure == null
     // Compose cannot see new frames in the ring. The 40 ms clock makes Ready and the crosshair follow them.
-    val current = remember(now, generation, effectiveMaxFrameAge) {
-        frames.select(evalNanos, generation, maxAgeNanos = effectiveMaxFrameAge)
+    val current = remember(now, generation, maxFrameAge) {
+        frames.select(evalNanos, generation, maxAgeNanos = maxFrameAge)
     }
     val center = current?.let { Point(it.previewWidth / 2.0, it.previewHeight / 2.0) }
     val evaluated = when {
         center == null || generation == null -> ReticleResult.STALE
-        groupMode -> assessGroupReticle(current, center, evalNanos, checkNotNull(generation), effectiveMaxFrameAge).result
-        else -> assessReticle(current, center, evalNanos, checkNotNull(generation), effectiveMaxFrameAge)
+        groupMode -> assessGroupReticle(current, center, evalNanos, checkNotNull(generation), maxFrameAge).result
+        else -> assessReticle(current, center, evalNanos, checkNotNull(generation), maxFrameAge)
     }
 
     if (scanning && permission == CameraPermission.Granted && client.welcome == null) {
@@ -198,7 +197,7 @@ internal fun MatchScreen(
         Box(Modifier.fillMaxSize()) {
             if (!showCamera && !round) MenuBackdrop {}
             if (showCamera) {
-                MatchCamera(activity, frames, groupMode, onSession = {
+                MatchCamera(activity, frames, client.opponentLook.takeUnless { groupMode }, onSession = {
                     cameraSession = it
                     lastAnalysis = null
                 }, onStatus = { failure ->
@@ -212,7 +211,7 @@ internal fun MatchScreen(
                     if (!round && foreground && observedAt >= frame.completedAtNanos && frame.completedAtNanos >= frame.sceneTimeNanos) {
                         lastAnalysis = MatchAnalysis(frame.transformGeneration, observedAt - frame.sceneTimeNanos)
                     }
-                    if (recorded && frames.select(observedAt, frame.transformGeneration, maxAgeNanos = effectiveMaxFrameAge) != null) {
+                    if (recorded && frames.select(observedAt, frame.transformGeneration, maxAgeNanos = maxFrameAge) != null) {
                         lastFreshMs = SystemClock.elapsedRealtime()
                     }
                 }
@@ -223,7 +222,7 @@ internal fun MatchScreen(
                 val firingAllowed = foreground && focused && generation != null && client.connected && phase == RoomPhase.ROOM_PHASE_ACTIVE &&
                     !state.hasPausedAtMs() && own.health > 0 && lastFresh && !menu && modelFailure == null
                 val opponent = if (groupMode && current != null && generation != null) {
-                    client.attributeGroupTarget(current, checkNotNull(center), evalNanos, checkNotNull(generation), effectiveMaxFrameAge)
+                    client.attributeGroupTarget(current, checkNotNull(center), evalNanos, checkNotNull(generation), maxFrameAge)
                 } else {
                     state.playersList.singleOrNull { it.slot != own.slot && !it.departed }
                 }
@@ -234,17 +233,14 @@ internal fun MatchScreen(
                 val shoot = fire@{
                     val evalNow = SystemClock.elapsedRealtimeNanos()
                     val gen = cameraSession?.previewGeneration ?: return@fire
-                    if (delayedHits && !groupMode) {
+                    if (!groupMode) {
                         client.shootDelayed(state.playersList.singleOrNull { it.slot != own.slot && !it.departed }, evalNow, gen)
                         return@fire
                     }
-                    val latest = frames.select(evalNow, gen, maxAgeNanos = effectiveMaxFrameAge)
+                    val latest = frames.select(evalNow, gen, maxAgeNanos = maxFrameAge)
                     val candidate = if (latest != null) {
                         val point = Point(latest.previewWidth / 2.0, latest.previewHeight / 2.0)
-                        if (groupMode) client.attributeGroupTarget(latest, point, evalNow, gen, effectiveMaxFrameAge)
-                        else if (assessReticle(latest, point, evalNow, gen, effectiveMaxFrameAge) == ReticleResult.VISIBLE_PERSON) {
-                            state.playersList.singleOrNull { it.slot != own.slot && !it.departed }
-                        } else null
+                        client.attributeGroupTarget(latest, point, evalNow, gen, maxFrameAge)
                     } else null
                     client.shoot(candidate)
                 }
@@ -284,7 +280,7 @@ internal fun MatchScreen(
                         modelFailure != null -> modelFailure
                         !focused -> "Tap the screen to resume firing."
                         !lastFresh -> "Camera results are stale. Hold steady or improve lighting."
-                        evaluated == ReticleResult.AMBIGUOUS -> "Keep uninvolved people out of the play area."
+                        evaluated == ReticleResult.OTHER_PERSON -> "Someone else is in the way."
                         else -> null
                     },
                     reloading = reloading,
@@ -385,17 +381,16 @@ internal fun MatchScreen(
                                 Text(client.status, style = MaterialTheme.typography.bodySmall, color = AltPalette.ChampagneGold)
                             }
                             if (state != null) {
-                                val calibrationAgeLimit = effectiveMaxFrameAge
                                 val calibrationStatus = when {
                                     modelFailure != null -> modelFailure
                                     own?.calibrated == true || (groupMode && state.hasCalibrationSubject() &&
                                         own?.slot == state.calibrationSubject) -> null
                                     evaluated != ReticleResult.STALE -> null
                                     analysis == null -> "Checking the camera…"
-                                    analysis.ageNanos > calibrationAgeLimit -> stringResource(
+                                    analysis.ageNanos > maxFrameAge -> stringResource(
                                         R.string.calibration_frames_too_old,
                                         (analysis.ageNanos + 999_999L) / 1_000_000L,
-                                        calibrationAgeLimit / 1_000_000L,
+                                        maxFrameAge / 1_000_000L,
                                     )
                                     else -> "Hold your phone steady while the camera catches up."
                                 }
@@ -414,8 +409,7 @@ internal fun MatchScreen(
                                     cameraSession = cameraSession,
                                     frames = frames,
                                     evalNanos = evalNanos,
-                                    maxFrameAge = effectiveMaxFrameAge,
-                                    evaluated = evaluated,
+                                    maxFrameAge = maxFrameAge,
                                 )
                             }
                         }
@@ -811,6 +805,63 @@ internal fun MatchScreen(
     }
 }
 
+/** Shows the opponent to the phone from every side, so rounds that reach somebody else do not count. */
+@Composable
+private fun OpponentScan(look: OpponentLook, done: Boolean, onDone: () -> Unit) {
+    val scan = look.scan
+    val gold = ButtonDefaults.buttonColors(
+        containerColor = AltPalette.ChampagneGold,
+        contentColor = AltPalette.SoftBlack,
+    )
+    val wide = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+    var started by remember { mutableStateOf(false) }
+    LaunchedEffect(look.ready) {
+        if (started && look.ready) {
+            started = false
+            onDone()
+        }
+    }
+    Text(
+        when {
+            done -> "Scan complete. Waiting for the other player."
+            scan == null && look.ready -> "The last scan still fits if they wear the same clothes."
+            else -> when (scan?.hint) {
+                null, ScanHint.AIM_AT_OPPONENT ->
+                    "Keep the other player in the crosshair while they turn around once. Then swap."
+                ScanHint.MOVE_CLOSER -> "Move a little closer."
+                ScanHint.SHOW_WHOLE_BODY -> "Step back until you see them from head to hips."
+                ScanHint.ONE_PERSON_ONLY -> "Somebody else is too close to them. Wait until they stand alone."
+                ScanHint.SOMEONE_ELSE -> "That looks like somebody else. Aim at the other player again."
+            }
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = Color(0xFFC9C1B4),
+    )
+    when {
+        done -> Button({}, wide, enabled = false, shape = RoundedCornerShape(999.dp)) { Text("Ready") }
+        scan != null -> LinearProgressIndicator(
+            progress = { scan.progress },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).height(6.dp),
+            color = AltPalette.ChampagneGold,
+            trackColor = AltPalette.WarmOffWhite.copy(alpha = 0.18f),
+        )
+        look.ready -> Button(onDone, wide, colors = gold, shape = RoundedCornerShape(999.dp)) { Text("Use the last scan") }
+    }
+    if (!done) {
+        val restart = {
+            started = true
+            look.startScan()
+        }
+        if (scan == null && !look.ready) {
+            Button(restart, wide, colors = gold, shape = RoundedCornerShape(999.dp)) { Text("Scan opponent") }
+        } else {
+            TextButton(restart, Modifier.fillMaxWidth().heightIn(min = 34.dp)) {
+                Text("Scan again", color = AltPalette.WarmOffWhite, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
 @Composable
 private fun CalibrationContent(
     client: MatchController,
@@ -824,35 +875,12 @@ private fun CalibrationContent(
     frames: ObservationRing,
     evalNanos: Long,
     maxFrameAge: Long,
-    evaluated: ReticleResult,
 ) {
     val ink = AltPalette.WarmOffWhite
     val inkMuted = Color(0xFFC9C1B4)
 
     if (!groupMode) {
-        Text(
-            "Point at the other player inside the crosshair to confirm calibration.",
-            style = MaterialTheme.typography.bodySmall,
-            color = inkMuted,
-        )
-        Button(
-            onClick = {
-                val gen = cameraSession?.previewGeneration ?: return@Button
-                val capturedAt = SystemClock.elapsedRealtimeNanos()
-                val frame = frames.select(capturedAt, gen, maxAgeNanos = maxFrameAge) ?: return@Button
-                val point = Point(frame.previewWidth / 2.0, frame.previewHeight / 2.0)
-                if (assessReticle(frame, point, capturedAt, gen, maxFrameAge) == ReticleResult.VISIBLE_PERSON) client.calibrate()
-            },
-            enabled = evaluated == ReticleResult.VISIBLE_PERSON && own?.calibrated != true,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AltPalette.ChampagneGold,
-                contentColor = AltPalette.SoftBlack,
-            ),
-            shape = RoundedCornerShape(999.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
-        ) {
-            Text(if (own?.calibrated == true) "Calibrated" else "Confirm calibration")
-        }
+        OpponentScan(client.opponentLook, done = own?.calibrated == true, onDone = client::calibrate)
     } else {
         val subjectSlot = if (state.hasCalibrationSubject()) state.calibrationSubject else 0
         Text("Stage ${state.calibrationStage}: Player $subjectSlot", style = MaterialTheme.typography.titleMedium, color = ink)
@@ -1334,38 +1362,32 @@ private fun InviteScanner(activity: ComponentActivity, onInvite: (LanInvitation)
 private fun MatchCamera(
     activity: ComponentActivity,
     frames: ObservationRing,
-    groupMode: Boolean,
+    look: OpponentLook?,
     onSession: (CameraSession?) -> Unit,
     onStatus: (String?) -> Unit,
     onFrame: (LocalObservation, Boolean) -> Unit,
 ) {
     val preview = remember { PreviewView(activity) }
-    val mode = if (groupMode) ObservationMode.GROUP else ObservationMode.DUEL
-    val analysisMode = remember { AtomicReference(mode) }
-    SideEffect {
-        if (analysisMode.getAndSet(mode) != mode) frames.invalidate(SystemClock.elapsedRealtimeNanos())
-    }
+    val opponentLook by rememberUpdatedState(look)
     val frameCallback by rememberUpdatedState(onFrame)
     val statusCallback by rememberUpdatedState(onStatus)
     DisposableEffect(preview) {
         var disposed = false
         val worker = Executors.newSingleThreadExecutor()
-        val model = AtomicReference<YolactModel>()
+        val model = AtomicReference<PersonModel>()
         lateinit var session: CameraSession
         session = CameraSession(preview, activity, { status ->
             if (status is CameraStatus.Failed && !disposed) activity.mainExecutor.execute {
                 if (!disposed) statusCallback(status.reason)
             }
         }, worker) { frame ->
-            val frameMode = analysisMode.get()
-            val result = model.get()?.observe(frame, frameMode)
-            if (result != null && frameMode == analysisMode.get()) {
+            val seen = model.get()?.observe(frame)
+            if (seen != null) {
+                val result = opponentLook?.judge(seen) ?: seen
                 val recorded = frames.record(result, session.previewGeneration)
                 activity.mainExecutor.execute {
                     val currentGeneration = session.previewGeneration
-                    if (!disposed && currentGeneration != null && currentGeneration == result.transformGeneration &&
-                        frameMode == analysisMode.get()
-                    ) {
+                    if (!disposed && currentGeneration != null && currentGeneration == result.transformGeneration) {
                         statusCallback(null)
                         frameCallback(result, recorded)
                     }

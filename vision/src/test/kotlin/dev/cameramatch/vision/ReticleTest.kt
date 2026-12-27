@@ -17,8 +17,17 @@ class ReticleTest {
         assertEquals(ReticleResult.NO_TARGET, assessReticle(observed(listOf(mask)), Point(2.0, 5.0), 3_000, 4))
     }
 
-    @Test fun rejectsAmbiguousFutureStaleAndAfterTransformChange() {
-        assertEquals(ReticleResult.AMBIGUOUS, assessReticle(observed(listOf(mask, mask)), Point(5.0, 5.0), 3_000, 4))
+    @Test fun aStrangerInTheCrosshairIsNotTheOpponent() {
+        val besides = PersonMask(10, 10, BooleanArray(100) { it % 10 < 3 }, 0.9f)
+        val crowd = observed(listOf(besides, mask))
+        assertEquals(ReticleResult.VISIBLE_PERSON, assessReticle(crowd, Point(5.0, 5.0), 3_000, 4))
+        assertEquals(ReticleResult.VISIBLE_PERSON, assessReticle(crowd.withStrangers(setOf(0)), Point(5.0, 5.0), 3_000, 4))
+        assertEquals(ReticleResult.OTHER_PERSON, assessReticle(crowd.withStrangers(setOf(1)), Point(5.0, 5.0), 3_000, 4))
+        assertEquals(ReticleResult.OTHER_PERSON, assessReticle(crowd.withStrangers(setOf(0)), Point(1.0, 5.0), 3_000, 4))
+        assertEquals(ReticleResult.NO_TARGET, assessReticle(crowd.withStrangers(setOf(1)), Point(8.0, 5.0), 3_000, 4))
+    }
+
+    @Test fun rejectsFutureStaleAndAfterTransformChange() {
         assertEquals(ReticleResult.STALE, assessReticle(observed(listOf(mask)), Point(5.0, 5.0), 3_000, 5))
         assertEquals(ReticleResult.STALE, assessReticle(observed(listOf(mask)), Point(5.0, 5.0), 1_500, 4))
         assertEquals(ReticleResult.STALE, assessReticle(observed(listOf(mask)), Point(5.0, 5.0), 110_000_000, 4))

@@ -8,7 +8,7 @@ import re
 import subprocess
 from zipfile import ZipFile
 
-from import_yolact import ASSETS, NOTICES, validate
+from import_rtmdet import ASSETS, GRAPH, MANIFEST, NOTICES, WEIGHTS, validate
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,16 +38,17 @@ def audit(apk, aapt):
         names = archive.namelist()
         if len(names) != len(set(names)):
             raise ValueError("Duplicate APK entries")
-        if "lib/arm64-v8a/libcamera_match_yuv.so" not in names:
-            raise ValueError("Missing arm64 camera preprocessing library")
+        for library in ("libcamera_match_yuv.so", "libcamera_match_ncnn.so"):
+            if f"lib/arm64-v8a/{library}" not in names:
+                raise ValueError(f"Missing {library} for arm64")
         prefix = "assets/models/"
-        metadata = (ASSETS / "yolact-edge.properties").read_bytes()
-        if archive.read(prefix + "yolact-edge.properties") != metadata:
+        metadata = (ASSETS / MANIFEST).read_bytes()
+        if archive.read(prefix + MANIFEST) != metadata:
             raise ValueError("Packaged model metadata differs from the repository")
         props = dict(line.split("=", 1) for line in metadata.decode().splitlines()
                      if line and not line.startswith("#"))
-        model = "yolact-edge.tflite"
-        validate(archive.read(prefix + model), int(props["bytes"]), props["sha256"], model)
+        for kind, name in (("graph", GRAPH), ("weights", WEIGHTS)):
+            validate(archive.read(prefix + name), int(props[f"{kind}_bytes"]), props[f"{kind}_sha256"], name)
         for _, name, size, digest in NOTICES:
             validate(archive.read(prefix + name), size, digest, name)
 
@@ -67,7 +68,7 @@ def audit(apk, aapt):
             if not re.fullmatch(r"classes\d*\.dex", name):
                 continue
             dex_count += 1
-            for marker in (b"VisionBenchmark", b"YuvPackingBenchmark", b"vision_candidate", b"openCandidate", b"FakeVision", b"FakeDetector", b"DebugTarget", b"selectDebugTarget",
+            for marker in (b"VisionBenchmark", b"YuvPackingBenchmark", b"PersonModelBenchmark", b"FakeVision", b"FakeDetector", b"DebugTarget", b"selectDebugTarget",
                            b"TrustAllCerts", b"InsecureTrustManager", b"FirebaseModelDownloader",
                            b"org/bouncycastle/est/jcajce/JcaJceUtils",
                            b"com/google/android/gms/tflite"):
@@ -76,7 +77,7 @@ def audit(apk, aapt):
         if not dex_count:
             raise ValueError("Missing Android code")
     print(f"Passed release checks for {apk} ({dex_count} DEX files)")
-    print("Model SHA-256:", props["sha256"])
+    print("Model SHA-256:", props["weights_sha256"])
     print("APK SHA-256:", hashlib.sha256(apk.read_bytes()).hexdigest())
 
 

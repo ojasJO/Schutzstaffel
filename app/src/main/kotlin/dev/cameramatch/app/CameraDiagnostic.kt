@@ -29,9 +29,9 @@ import dev.cameramatch.camera.CameraStatus
 import dev.cameramatch.presentation.WeaponLayer
 import dev.cameramatch.vision.LocalObservation
 import dev.cameramatch.vision.ObservationRing
+import dev.cameramatch.vision.PersonModel
 import dev.cameramatch.vision.Point
 import dev.cameramatch.vision.ReticleResult
-import dev.cameramatch.vision.YolactModel
 import dev.cameramatch.vision.assessReticle
 import dev.cameramatch.vision.assessShot
 import java.util.concurrent.Executors
@@ -45,7 +45,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
     var modelStatus by remember { mutableStateOf("Preparing camera model…") }
     var observation by remember { mutableStateOf<LocalObservation?>(null) }
     var session by remember { mutableStateOf<CameraSession?>(null) }
-    val frames = remember { ObservationRing(8) }
+    val frames = remember { ObservationRing() }
     val rounds = remember { DelayedShots<Unit>() }
     var waiting by remember { mutableIntStateOf(0) }
     var ammo by remember { mutableIntStateOf(Magazine) }
@@ -59,7 +59,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
 
     DisposableEffect(preview) {
         val worker = Executors.newSingleThreadExecutor()
-        val model = AtomicReference<YolactModel>()
+        val model = AtomicReference<PersonModel>()
         var disposed = false
         lateinit var camera: CameraSession
         camera = CameraSession(preview, activity, {

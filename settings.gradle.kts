@@ -20,10 +20,15 @@ dependencyResolutionManagement {
                 includeGroupByRegex("com\\.android.*")
                 includeGroupByRegex("androidx\\..*")
                 includeGroup("com.google.testing.platform")
-                includeGroup("com.google.ai.edge.litert")
             }
         }
         mavenCentral()
+        // Tencent publishes the Android packages of NCNN only as release files. vision/build.gradle.kts pins the checksum.
+        ivy("https://github.com/Tencent/ncnn/releases/download") {
+            patternLayout { artifact("[revision]/ncnn-[revision]-[module].[ext]") }
+            metadataSources { artifact() }
+            content { includeGroup("com.tencent.ncnn") }
+        }
     }
 }
 

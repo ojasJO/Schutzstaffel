@@ -40,6 +40,22 @@ data class PixelTransform(
     }
 }
 
+/** A box in mask cells. Right and bottom lie outside it. */
+internal data class Bounds(val left: Double, val top: Double, val right: Double, val bottom: Double) {
+    val width get() = right - left
+    val height get() = bottom - top
+    val centerX get() = (left + right) / 2
+    val centerY get() = (top + bottom) / 2
+
+    fun shifted(x: Double, y: Double) = Bounds(left + x, top + y, right + x, bottom + y)
+
+    fun overlap(other: Bounds): Double {
+        val common = maxOf(0.0, minOf(right, other.right) - maxOf(left, other.left)) *
+            maxOf(0.0, minOf(bottom, other.bottom) - maxOf(top, other.top))
+        return common / (width * height + other.width * other.height - common)
+    }
+}
+
 class PersonMask private constructor(
     val width: Int,
     val height: Int,
@@ -70,6 +86,21 @@ class PersonMask private constructor(
     fun contains(point: Point): Boolean = point.x.isFinite() && point.y.isFinite() &&
         contains(floor(point.x).toInt(), floor(point.y).toInt())
 
+    /** The box around every visible part, or null for an empty mask. */
+    internal val bounds: Bounds? by lazy {
+        var left = width
+        var top = height
+        var right = -1
+        var bottom = -1
+        for (y in 0 until height) for (x in 0 until width) if (pixels[y * width + x]) {
+            left = minOf(left, x)
+            top = minOf(top, y)
+            right = maxOf(right, x)
+            bottom = y
+        }
+        if (right < 0) null else Bounds(left.toDouble(), top.toDouble(), right + 1.0, bottom + 1.0)
+    }
+
     fun boundaries(draw: (Int, Int) -> Unit) {
         for (y in 0 until height) for (x in 0 until width) {
             if (contains(x, y) && (!contains(x - 1, y) || !contains(x + 1, y) ||
@@ -98,12 +129,34 @@ class LocalObservation(
     val cropDescription: String,
     val previewToMask: PixelTransform,
     masks: List<PersonMask>,
-    val crowded: Boolean = false,
     features: List<TorsoFeature?> = emptyList(),
     val timing: VisionTiming? = null,
+    /** Indexes of the masks that show somebody other than the opponent. */
+    val strangers: Set<Int> = emptySet(),
 ) {
     val masks = masks.toList()
     val features = features.toList()
+
+    internal fun withStrangers(indexes: Set<Int>) = LocalObservation(
+        frameId, sceneTimeNanos, completedAtNanos, inferenceNanos, transformGeneration, previewWidth, previewHeight,
+        cropDescription, previewToMask, masks, features, timing, indexes,
+    )
+
+    /** The part of the mask that the player can see on the screen. */
+    internal fun maskView(): Bounds {
+        val a = previewToMask.map(Point(0.0, 0.0))
+        val b = previewToMask.map(Point(previewWidth.toDouble(), previewHeight.toDouble()))
+        return Bounds(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y))
+    }
+
+    /**
+     * Index of the person at this preview point, or null. The decoder gives every cell to one person, so somebody who
+     * stands behind another person owns only the parts that the camera sees.
+     */
+    internal fun personAt(at: Point): Int? {
+        if (!inPreview(at) || !previewToMask.isInvertible()) return null
+        return masks.indices.firstOrNull { maskSupportsReticle(this, masks[it], previewToMask, at) }
+    }
 
     internal fun hasValidTimes(): Boolean = sceneTimeNanos >= 0 &&
         completedAtNanos >= sceneTimeNanos && inferenceNanos in 0..(completedAtNanos - sceneTimeNanos)
@@ -117,7 +170,15 @@ class LocalObservation(
     internal fun inPreview(at: Point): Boolean = inPreview(at.x, at.y)
 }
 
-enum class ReticleResult { VISIBLE_PERSON, NO_TARGET, AMBIGUOUS, STALE }
+enum class ReticleResult {
+    /** The opponent, or anybody while no opponent is known. */
+    VISIBLE_PERSON,
+
+    /** Somebody else is in the crosshair, perhaps in front of the opponent. */
+    OTHER_PERSON,
+    NO_TARGET,
+    STALE,
+}
 
 /** The camera frame that decides a fired round. */
 sealed interface ShotMatch {
@@ -131,7 +192,7 @@ sealed interface ShotMatch {
 }
 
 /** A bounded, scene-time ordered history shared by the frame worker and shot input. */
-class ObservationRing(private val capacity: Int = 4) {
+class ObservationRing(private val capacity: Int = 8) {
     init { require(capacity in 1..32) }
 
     private val observations = ArrayList<LocalObservation>(capacity)
@@ -240,16 +301,8 @@ fun assessReticle(
     if (observation == null || observation.transformGeneration != currentGeneration ||
         !observation.isFreshAt(nowNanos, maxAgeNanos)
     ) return ReticleResult.STALE
-    if (!observation.inPreview(at)) return ReticleResult.NO_TARGET
-    val transform = observation.previewToMask
-    if (!transform.isInvertible()) return ReticleResult.NO_TARGET
-    if (observation.crowded || observation.masks.size > 1) return ReticleResult.AMBIGUOUS
-    val mask = observation.masks.singleOrNull() ?: return ReticleResult.NO_TARGET
-    return if (maskSupportsReticle(observation, mask, transform, at)) {
-        ReticleResult.VISIBLE_PERSON
-    } else {
-        ReticleResult.NO_TARGET
-    }
+    val person = observation.personAt(at) ?: return ReticleResult.NO_TARGET
+    return if (person in observation.strangers) ReticleResult.OTHER_PERSON else ReticleResult.VISIBLE_PERSON
 }
 
 /** Judges a round on its matched frame. [ObservationRing.match] has already checked the frame's age. */
@@ -271,20 +324,8 @@ fun assessGroupReticle(
     if (observation == null || observation.transformGeneration != currentGeneration ||
         !observation.isFreshAt(nowNanos, maxAgeNanos)
     ) return GroupReticleAssessment(ReticleResult.STALE)
-    if (!observation.inPreview(at)) return GroupReticleAssessment(ReticleResult.NO_TARGET)
-    val transform = observation.previewToMask
-    if (!transform.isInvertible()) return GroupReticleAssessment(ReticleResult.NO_TARGET)
-    if (observation.crowded) return GroupReticleAssessment(ReticleResult.AMBIGUOUS)
-    val center = transform.map(at)
-    val claiming = observation.masks.indices.filter { index ->
-        val mask = observation.masks[index]
-        mask.contains(center) && maskSupportsReticle(observation, mask, transform, at)
-    }
-    return when (claiming.size) {
-        0 -> GroupReticleAssessment(ReticleResult.NO_TARGET)
-        1 -> GroupReticleAssessment(ReticleResult.VISIBLE_PERSON, claiming.single())
-        else -> GroupReticleAssessment(ReticleResult.AMBIGUOUS)
-    }
+    val person = observation.personAt(at) ?: return GroupReticleAssessment(ReticleResult.NO_TARGET)
+    return GroupReticleAssessment(ReticleResult.VISIBLE_PERSON, person)
 }
 
 private fun maskSupportsReticle(

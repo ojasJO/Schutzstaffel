@@ -1,19 +1,16 @@
 """Measure on-device vision or summarize CameraTiming logs from a debug APK."""
 
 import argparse
-import io
 import math
 from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
 
-from import_yolact import FIXTURE, FIXTURE_SHA256, download
-
 
 def summarize(path):
     pattern = re.compile(
-        r"(CPU|GPU)(?: input=(\d+x\d+))? native=(true|false) clock=(capture|arrival) age_us=(\d+) "
+        r"([A-Z]+) input=(\d+x\d+) native=(true|false) clock=(capture|arrival) age_us=(\d+) "
         r"before_analysis_us=(-?\d+) preprocess_us=(\d+) "
         r"inference_us=(\d+) decode_us=(\d+) appearance_us=(\d+) delivery_us=(\d+)(?: people=(\d+))?"
     )
@@ -21,7 +18,7 @@ def summarize(path):
     data = path.read_bytes()
     encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
     for row in pattern.finditer(data.decode(encoding, errors="replace")):
-        group = row[1], row[2] or "550x550", row[3], row[4]
+        group = row[1], row[2], row[3], row[4]
         groups.setdefault(group, []).append(tuple(map(int, row.groups()[4:11])))
         if row[12]:
             people.setdefault(group, []).append(int(row[12]))
@@ -42,44 +39,21 @@ def summarize(path):
             print(f"  people       none={counts.count(0)} one={counts.count(1)} more={sum(n > 1 for n in counts)}")
 
 
-def fixture_input(width, height):
-    """Letterbox the pinned portrait as the camera path does and quantize it to signed BGR."""
-    from PIL import Image
+def compare(output):
+    """The phone must find the same people as this computer in the same picture."""
+    from import_rtmdet import decode, infer, two_people
 
-    with Image.open(io.BytesIO(download(FIXTURE, 791555, FIXTURE_SHA256))) as source:
-        side = min(width, height)
-        image = Image.new("RGB", (width, height), (114, 114, 114))
-        image.paste(source.convert("RGB").resize((side, side), Image.Resampling.BILINEAR),
-                    ((width - side) // 2, (height - side) // 2))
-    return image.tobytes("raw", "BGR").translate(bytes(i ^ 128 for i in range(256)))
-
-
-def desktop_reference(model, pixels, width, height):
-    """Person score and mask area for the same model and tensor on this computer."""
-    from ai_edge_litert.interpreter import Interpreter
-    import numpy as np
-
-    interpreter = Interpreter(model_content=model, num_threads=4)
-    interpreter.allocate_tensors()
-    source, = interpreter.get_input_details()
-    interpreter.set_tensor(source["index"], np.frombuffer(pixels, np.int8).reshape(1, height, width, 3))
-    interpreter.invoke()
-    boxes, scores, prototypes, coefficients = (
-        interpreter.get_tensor(output["index"])[0] for output in interpreter.get_output_details())
-    best = int(scores[0].argmax())
-    rows, columns = prototypes.shape[:2]
-    scale = np.array([columns / width, rows / height] * 2) * 550
-    left, top, right, bottom = np.clip((boxes[best] * scale).astype(int), 0, [columns, rows] * 2)
-    area = int((prototypes[top:bottom, left:right] @ coefficients[best] > 0).sum())
-    return float(scores[0, best]), area
+    expected = [(score, int(mask.sum())) for score, mask in decode(*infer(two_people()))]
+    found = [tuple(map(float, person.split(":"))) for person in re.search(r"people=(\S+)", output)[1].split(";")]
+    if len(found) != len(expected) or any(
+            abs(score - right) > .03 or abs(cells - size) > .03 * size
+            for (score, cells), (right, size) in zip(found, expected)):
+        raise SystemExit(f"Expected {expected}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    profiles = ("cpu2", "cpu4", "plain", "nnapi", "gpu", "preprocess")
-    parser.add_argument("profiles", nargs="*", metavar="PROFILE", help=", ".join(profiles))
-    parser.add_argument("--candidate", metavar="WIDTHxHEIGHT",
-                        help="Derive this input size, install it in the debug app and compare it with the desktop")
+    parser.add_argument("profiles", nargs="*", metavar="PROFILE", help="a number of threads from 1 to 8, or preprocess")
     parser.add_argument("--serial", help="ADB device serial")
     parser.add_argument("--timing-log", type=Path, help="Summarize saved Android CameraTiming log")
     args = parser.parse_args()
@@ -88,59 +62,40 @@ def main():
             parser.error("Choose --timing-log or one or more benchmark profiles")
         summarize(args.timing_log)
         return
-    if not args.profiles or any(profile not in profiles for profile in args.profiles):
+    if not args.profiles or not all(re.fullmatch("[1-8]|preprocess", profile) for profile in args.profiles):
         parser.error("Choose a valid benchmark profile or pass --timing-log")
 
     adb = ["adb", "-s", args.serial] if args.serial else ["adb"]
     package = "dev.cameramatch.app"
-    remote = "/data/local/tmp/cam-match-person.bgr"
-    needs_fixture = any(profile != "preprocess" for profile in args.profiles)
-    width = height = 550
-    if args.candidate:
-        size = re.fullmatch(r"(\d{2,3})x(\d{2,3})", args.candidate)
-        if not size or not needs_fixture:
-            parser.error("Pass --candidate as WIDTHxHEIGHT with an inference profile")
-        width, height = map(int, size.groups())
+    remote = "/data/local/tmp/cam-match-people.bgr"
+    needs_picture = any(profile != "preprocess" for profile in args.profiles)
     try:
-        if needs_fixture:
-            pixels = fixture_input(width, height)
-            files = {"person.bgr": pixels}
-            if args.candidate:
-                from resize_yolact import derive
+        if needs_picture:
+            from import_rtmdet import two_people
 
-                model = derive(width, height)
-                files[f"yolact-edge-{args.candidate}.tflite"] = model
-                expected_score, expected_area = desktop_reference(model, pixels, width, height)
-                print(f"desktop input={args.candidate} score={expected_score:.4f} area={expected_area}")
-            with TemporaryDirectory() as tmp:
-                for name, data in files.items():
-                    local = Path(tmp) / name
-                    local.write_bytes(data)
-                    subprocess.run([*adb, "push", local, remote], check=True)
-                    subprocess.run([*adb, "shell", f"run-as {package} sh -c "
-                                    f"'mkdir -p files && cat {remote} > files/{name}'"], check=True)
+            with TemporaryDirectory() as folder:
+                local = Path(folder) / "people.bgr"
+                local.write_bytes(two_people().tobytes("raw", "BGR"))
+                subprocess.run([*adb, "push", local, remote], check=True)
+            subprocess.run([*adb, "shell", f"run-as {package} sh -c "
+                            f"'mkdir -p files && cat {remote} > files/people.bgr'"], check=True)
         power_saving = subprocess.check_output(
             [*adb, "shell", "settings", "get", "global", "low_power"], text=True, timeout=20).strip()
         if power_saving == "1":
             print("Warning: power saving is on and slows the phone. Turn it off and repeat the run.", flush=True)
         for profile in args.profiles:
             output = subprocess.check_output(
-                [*adb, "shell", "am", "instrument", "-w", "-e", "profile", profile,
-                 *(["-e", "candidate", args.candidate] if args.candidate else []),
-                 package + "/.VisionBenchmark"], text=True, timeout=120,
-            )
+                [*adb, "shell", "am", "instrument", "-w", "-e", "profile", profile, package + "/.VisionBenchmark"],
+                text=True, timeout=120)
             print(output, flush=True)
-            if "valid=true" not in output or "INSTRUMENTATION_CODE: -1" not in output:
-                raise SystemExit(f"{profile} did not pass the reference checks")
-            if args.candidate:
-                found = re.search(r"score=([\d.]+) area=(\d+)", output)
-                score, area = float(found[1]), int(found[2])
-                if abs(score - expected_score) > .03 or abs(area - expected_area) > .05 * expected_area:
-                    raise SystemExit(f"{profile} differs from the desktop run of the same model")
+            if "INSTRUMENTATION_CODE: -1" not in output:
+                raise SystemExit(f"{profile} failed")
+            if profile != "preprocess":
+                compare(output)
     finally:
-        if needs_fixture:
+        if needs_picture:
             subprocess.run([*adb, "shell", "rm", "-f", remote])
-            subprocess.run([*adb, "shell", "run-as", package, "rm", "-f", "files/person.bgr"])
+            subprocess.run([*adb, "shell", "run-as", package, "rm", "-f", "files/people.bgr"])
 
 
 if __name__ == "__main__":

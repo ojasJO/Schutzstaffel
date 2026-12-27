@@ -100,7 +100,7 @@ class GroupWiringTest {
         PersonMask(100, 100, BooleanArray(100 * 100) { idx -> (idx % 100) in xs && (idx / 100) in ys }, 0.95f)
 
     private fun observation(id: Long, timeNanos: Long, masks: List<PersonMask>, features: List<TorsoFeature?>) =
-        LocalObservation(id, timeNanos - 5_000_000L, timeNanos, 5_000_000L, 1L, 100, 100, "test", identity, masks, false, features)
+        LocalObservation(id, timeNanos - 5_000_000L, timeNanos, 5_000_000L, 1L, 100, 100, "test", identity, masks, features)
 
     private fun snapshot(phase: RoomPhase, revision: Long, subject: Int, slots: List<Int>): Snapshot {
         val builder = Snapshot.newBuilder()
