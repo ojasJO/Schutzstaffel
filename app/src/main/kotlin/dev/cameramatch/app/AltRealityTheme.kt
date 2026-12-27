@@ -12,10 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -179,6 +182,7 @@ internal val AltRealityTypography = Typography(
     ),
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AltRealityTheme(content: @Composable () -> Unit) {
     val view = LocalView.current
@@ -190,7 +194,9 @@ internal fun AltRealityTheme(content: @Composable () -> Unit) {
         controller.isAppearanceLightStatusBars = false
         controller.isAppearanceLightNavigationBars = false
     }
-    MaterialTheme(colorScheme = AltRealityDarkColors, typography = AltRealityTypography, content = content)
+    MaterialTheme(colorScheme = AltRealityDarkColors, typography = AltRealityTypography) {
+        CompositionLocalProvider(LocalRippleConfiguration provides null, content = content)
+    }
 }
 
 @Composable
@@ -397,6 +403,25 @@ internal fun ReloadLineIcon(color: Color = AltPalette.WarmOffWhite, size: Dp = 2
             lineTo(tip.x + 4.dp.toPx(), tip.y - 3.dp.toPx())
         }
         drawPath(p, color, style = Stroke(s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+internal fun BulletIcon(color: Color, size: Dp = 26.dp) {
+    Canvas(Modifier.size(size)) {
+        val u = this.size.width / 24f
+        val outline = Path().apply {
+            moveTo(12 * u, 2 * u)
+            lineTo(16 * u, 8 * u)
+            lineTo(16 * u, 21 * u)
+            lineTo(8 * u, 21 * u)
+            lineTo(8 * u, 8 * u)
+            close()
+        }
+        val stroke = 1.65.dp.toPx()
+        drawPath(outline, color, style = Stroke(stroke, join = StrokeJoin.Miter))
+        drawLine(color, Offset(8 * u, 10 * u), Offset(16 * u, 10 * u), stroke)
+        drawLine(color, Offset(8 * u, 17 * u), Offset(16 * u, 17 * u), stroke)
     }
 }
 
