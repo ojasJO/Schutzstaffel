@@ -2,7 +2,6 @@ package dev.cameramatch.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,20 +59,6 @@ class WeaponSpecTest {
         val hit = GameReducer.reduce(state, RoomInput.Action(1, Command.Shot(1, Target(2, 1))), t0)
         assertEquals(25, hit.state.players.getValue(2).hp)
         assertEquals(t0 + WeaponEffect.CONCUSS_MS, hit.state.players.getValue(2).nextFireAt)
-    }
-
-    @Test
-    fun projectorJamDelaysTargetActiveReload() {
-        var state = activeDuel(WeaponSpec.PROJECTOR, WeaponSpec.RIFLE)
-        val t0 = state.lastAdvancedMs
-        // Player 2 fires one shot and starts reloading.
-        state = GameReducer.reduce(state, RoomInput.Action(2, Command.Shot(1, null)), t0).state
-        state = GameReducer.reduce(state, RoomInput.Action(2, Command.Reload(1)), t0 + 250).state
-        val reloadBefore = state.players.getValue(2).reloadUntil
-        assertNotNull(reloadBefore)
-
-        val hit = GameReducer.reduce(state, RoomInput.Action(1, Command.Shot(1, Target(2, 1))), t0 + 300)
-        assertEquals(reloadBefore!! + WeaponEffect.JAM_MS, hit.state.players.getValue(2).reloadUntil)
     }
 
     @Test

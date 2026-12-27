@@ -82,7 +82,7 @@ internal data class GameSettings(
 internal suspend fun saveLoadout(context: Context, loadout: Loadout) {
     context.gameSettings.edit {
         it[gunKey] = loadout.gun.name
-        it[loadoutKeys.getValue(loadout.gun)] = loadout.saved()
+        it[loadoutKeys.getValue(loadout.gun)] = loadout.withSupportedParts().saved()
     }
 }
 

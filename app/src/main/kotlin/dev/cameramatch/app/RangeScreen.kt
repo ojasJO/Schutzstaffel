@@ -155,7 +155,6 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                     feedback = when {
                         targetHp == 0 -> "Target down  −$damage"
                         spec.effect == WeaponEffect.CONCUSS -> "Concussed  −$damage"
-                        spec.effect == WeaponEffect.JAM -> "Jammed  −$damage"
                         spec.effect == WeaponEffect.FLINCH -> "Flinch  −$damage"
                         else -> "−$damage"
                     }

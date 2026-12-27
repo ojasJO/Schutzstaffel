@@ -10,13 +10,10 @@ enum class WeaponEffect {
     /** Forgiving close-range reticle spread tolerance on client. */
     SPREAD,
     /** Delays the target's next shot by [CONCUSS_MS]. */
-    CONCUSS,
-    /** Delays an active reload on the target by [JAM_MS]. */
-    JAM;
+    CONCUSS;
 
     companion object {
         const val CONCUSS_MS = 400L
-        const val JAM_MS = 300L
     }
 }
 
@@ -40,5 +37,4 @@ enum class WeaponSpec(
     REVOLVER(".44 Magnum", damage = 35, magazine = 6, fireIntervalMs = 420L, reloadMs = 2_200L, WeaponEffect.FLINCH, "Heavy flinch"),
     SHOTGUN("12-Gauge Buck", damage = 50, magazine = 6, fireIntervalMs = 700L, reloadMs = 2_400L, WeaponEffect.SPREAD, "Wide spread"),
     SNIPER(".308 Bolt", damage = 75, magazine = 5, fireIntervalMs = 1_050L, reloadMs = 2_600L, WeaponEffect.CONCUSS, "Concuss (+0.4s)"),
-    PROJECTOR("Pulse Cell", damage = 18, magazine = 20, fireIntervalMs = 190L, reloadMs = 1_700L, WeaponEffect.JAM, "EMP jam (+0.3s)"),
 }

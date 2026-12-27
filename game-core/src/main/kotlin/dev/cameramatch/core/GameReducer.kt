@@ -236,12 +236,7 @@ object GameReducer {
                     } else {
                         target.nextFireAt
                     }
-                    val jammedReload = if (spec.effect == WeaponEffect.JAM && target.reloadUntil != null) {
-                        target.reloadUntil + WeaponEffect.JAM_MS
-                    } else {
-                        target.reloadUntil
-                    }
-                    update(target.copy(hp = health, nextFireAt = concussedNextFire, reloadUntil = jammedReload))
+                    update(target.copy(hp = health, nextFireAt = concussedNextFire))
                 }
             }
             update(shooter)

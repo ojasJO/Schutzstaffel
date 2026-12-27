@@ -71,7 +71,6 @@ fun WeaponLayer(
                     Cue.DRAW -> gun.draw
                 },
                 volume,
-                if (cue == Cue.FIRE) gun.pitch else 1f,
             )
             if (haptics) {
                 val feedback = when (cue) {
@@ -153,11 +152,11 @@ internal class Audio(context: Context, gun: Gun, fire: Int) {
         }
     }
 
-    fun play(sample: Int, volume: Float, rate: Float = 1f) {
+    fun play(sample: Int, volume: Float) {
         val id = samples.getValue(sample)
         if (id !in loaded) {
             if (sample == drawSample) waitingDraw = volume
-        } else if (volume > 0f) pool.play(id, volume, volume, 1, 0, rate)
+        } else if (volume > 0f) pool.play(id, volume, volume, 1, 0, 1f)
     }
 
     fun release() = pool.release()
