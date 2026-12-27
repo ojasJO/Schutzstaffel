@@ -39,7 +39,7 @@ SOURCES = {
     'attachments/prism_3x.glb': 'dca90d3a78ac74b0145b6e22996993f48fa349911919d5cc1a0a32e1b2ecf9f0',
 }
 
-# source: file name. tone: darkens pale metal. cells: which source materials share the sheet, and their size in pixels.
+# source: file name. marks: makers' names to remove, as left, top, right, bottom in the combined sheet. tone: darkens pale metal. cells: which source materials share the sheet, and their size in pixels.
 # parts: moving part and its source nodes; every other node joins Body. irons: hidden while a sight is fitted.
 # optic: position and size of a fitted sight, and the part that carries it. mount: position, yaw and pitch in the hand.
 # grip: how the whole gun moves during a reload, as x, y, z, yaw, pitch, roll.
@@ -78,12 +78,16 @@ GUNS = {
         reload=dict(kind='cylinder'), kick=(.014, 5.0)),
     'shotgun': dict(
         source='pump_shotgun', credit='8sianDude, CC BY 4.0', cells=[([0], 1024)],
+        marks=[(136, 528, 153, 677), (138, 431, 153, 485), (564, 351, 583, 441), (605, 469, 617, 582),
+               (925, 486, 944, 564)],
         parts=dict(Pump=['shotgunpomp']), irons=['rear_base', 'rear_ring', 'front_post', 'front_bead'],
         muzzle=(0, .057, -.648), optic=((0, .070, -.080), 1.5, 'Body'),
         mount=(.135, -.150, -.34, 8, 4), grip=(-.060, .075, -.02, 26, 14, -62),
         reload=dict(kind='shells', port=(0, -.004, -.150)), kick=(.024, 3.2)),
     'sniper': dict(
         source='marksman', credit='8sianDude, CC BY 4.0', cells=[([3], 1024), ([1, 0], 512), ([2], 512)],
+        marks=[(692, 308, 823, 334), (702, 374, 829, 396), (700, 561, 805, 579), (638, 613, 692, 625),
+               (1907, 6, 1932, 35), (1625, 52, 1643, 107)],
         parts=dict(Magazine=['magazine'], Bolt=['bolt'], Scope=['own_scope']), irons=[], stock='Bolt',
         muzzle=(0, .0415, -.840), optic=((0, .064, -.168), 1.4, 'Body'), eye=(0, .087, -.050),
         mount=(.140, -.165, -.32, 8, 4), grip=(-.030, .035, -.02, 12, 12, -20),
@@ -167,8 +171,21 @@ def pieces(model, out, names, place, painted):
                 yield position, normal, None, index, out.material(**flat(model.doc['materials'][number]))
 
 
-def textured(model, out, cells):
+def plain(image, box):
+    """Fills a box with a blend between the pixels on its two long sides."""
+    left, top, right, bottom = box
+    if right - left < bottom - top:
+        return plain(image.transpose(1, 0, 2), (top, left, bottom, right))
+    before, after = image[top - 3:top, left:right].mean(0), image[bottom:bottom + 3, left:right].mean(0)
+    t = (np.arange(bottom - top) + .5)[:, None, None] / (bottom - top)
+    image[top:bottom, left:right] = before + (after - before) * t
+
+
+def textured(model, out, cells, marks=()):
     color, normal, surface, place = sheet(model, cells)
+    for box in marks:
+        for image in (color, normal, surface):
+            plain(image, box)
     material = out.material(name='Paint', normalTexture=out.texture(jpeg(normal, 90)),
                             occlusionTexture=(packed := out.texture(jpeg(surface, 85))),
                             pbrMetallicRoughness=dict(baseColorTexture=out.texture(jpeg(color)),
@@ -178,7 +195,7 @@ def textured(model, out, cells):
 
 def build(name, gun, folder):
     model, out = Model(folder / f'models/{gun["source"]}.glb'), Writer()
-    place, painted = textured(model, out, gun['cells'])
+    place, painted = textured(model, out, gun['cells'], gun.get('marks', ()))
     drawn = [n['name'] for i, n in enumerate(model.doc['nodes']) if 'mesh' in n and i in model.world]
     parts = {**gun['parts'], **({'Irons': gun['irons']} if gun['irons'] else {})}
     parts = {'Body': [n for n in drawn if not any(n in p for p in parts.values())], **parts}
