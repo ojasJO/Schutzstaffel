@@ -14,6 +14,8 @@ Entries describe the project at the time they were written, newest first. Links 
 
 **Compatibility.** The carbine has its own stats and a new wire value, which v0.0.1 rejects. Install the same build on both phones.
 
+**Checks.** Lint reported no errors. All 76 Android unit tests passed except one that is skipped without a desktop build of the camera library, and all 45 server tests passed. The release audit passed. On an Android 15 emulator, a full duel against a scripted opponent ran from the scan to an elimination and respawn in the debug build. The shrunk release build opened the menus, range and camera practice and registered hits on a photo of a person. The unsigned release for phones is 69 MB, compared with 168 MB for v0.0.1. Nothing in this entry has run on a real phone yet, so detection speed, camera zoom and heat are still to be measured there.
+
 ## Shared tactical HUD
 
 Virtual Range, Camera Practice, and live matches share the same controls and combat feedback. Settings stores position, size, and opacity per HUD group. Range and Camera Practice keep their own navigation and training readouts.
@@ -89,7 +91,7 @@ Eight guns are checked in under `presentation/src/main/assets/guns`. The origina
 
 To add a gun, give it the clips Idle, Fire (at most 180 ms) and Reload (2 seconds), add it to `Gun.kt` with its sound times, give it stats in `WeaponSpec` and a wire type, and list its files in the notices. `GunTest` checks the clips, and the release audit checks the notices. The earlier Blender experiment in `generate_assets.py` produces separate assets.
 
-Open **Loadout** from the home screen to set up each gun, and **Range** to try it without a camera. On Android 15 and 16, open **Camera Check** and try a practice shot. Check that the preview remains visible behind the model and the reticle stays fixed. Repeat with mirrored controls, reduced motion, muted audio and after backgrounding. In a real duel, verify that held fire stops on focus loss, the reload animation follows the authoritative deadline, and reconnecting does not replay old effects. Physical-device verification is still required.
+Open **Change gun** from the home screen to set up each gun, and **Practice range** to try it without a camera. On Android 15 and 16, switch to **Camera practice** there and try a practice shot. Check that the preview remains visible behind the model and the reticle stays fixed. Repeat with mirrored controls, reduced motion, muted audio and after backgrounding. In a real duel, verify that held fire stops on focus loss, the reload animation follows the authoritative deadline, and reconnecting does not replay old effects. Physical-device verification is still required.
 
 ## Build prerequisites
 
