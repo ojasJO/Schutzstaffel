@@ -50,11 +50,11 @@ Because there are no 3D world positions in a real room, utilities work as **auth
 
 ## Priority 3 — Ammo, Reload & Gunfeel
 
-> **Note:** Authority-enforced unlimited reserve with reloads **already exists** in `game-core/src/main/kotlin/dev/cameramatch/core/GameReducer.kt` (`MAGAZINE = 25`, `RELOAD_MS = 2_000L`, auto-reload at `0` or manual reload when `< 25`).
+> **Note:** Authority-enforced unlimited reserve with reloads **already exists** in `GameReducer.kt`. Each gun has its own magazine, fire interval and reload time in `game-core/src/main/kotlin/dev/cameramatch/core/WeaponSpec.kt`.
 
 Remaining polish items:
-- **Practice / Mock parity:** Track the real 25-round mag + 2.0 s reload + empty state in Practice and `MockMatchFlow`.
-- **Reticle reload ring:** Thin champagne-gold progress ring around the crosshair during the 2.0 s reload.
+- **Practice / Mock parity:** The Range and Camera Practice already use each gun's magazine and reload time. Bring `MockMatchFlow` in line.
+- **Reticle reload ring:** Thin champagne-gold progress ring around the crosshair during the reload.
 - **Dry-fire feedback:** Crisp click + light haptic tick when tapping Fire while reloading or empty.
 - **Hitmarkers & damage vignette:** Quick X-flash + hitmarker tick on server-confirmed hits, directional muted-red vignette when taking damage.
 - **Distinct haptic signatures:** Separate patterns for hit confirm, elimination, taking damage, low ammo (last 5 rounds), and reload complete.
@@ -79,5 +79,5 @@ Small `GameReducer` config presets — all sharing the same rules engine:
 - **Camera2 latency probe:** Run `camera/src/debug/kotlin/dev/cameramatch/camera/Camera2LatencyProbe.kt` on `CPH2491` to test whether raw Camera2 (`maxImages = 2`) cuts the observed `~94–126 ms` `camera_us` floor.
 - **Adaptive frame pacing / thermal guard:** Step down analysis cadence or visual effects before sustained heat (`shell_skin mStatus >= 2`) causes frame spikes during 5-minute matches.
 - **2-phone offline LAN & separate-network tests:** Full duel, rematch, reconnect, and teardown verification on two physical Android phones.
-- **Real-room vision qualification:** Test furniture occlusion, limb gaps, empty walls, and 5-minute thermals for `YoloNcnnModel` (`NCNN FP16`, ~16 ms p50 on `CPH2491`).
+- **Real-room vision qualification:** Test furniture occlusion, limb gaps, empty walls, and 5-minute thermals for `PersonModel` (RTMDet-Ins tiny on NCNN), whose speed on real phones has not been measured yet.
 - **Group attribution qualification:** Keep production duel-only until real-room multi-player attribution qualifies a specific group size.

@@ -16,10 +16,8 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,8 +33,6 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowCompat
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -52,24 +48,25 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import dev.cameramatch.camera.CameraSession
 import dev.cameramatch.camera.CameraStatus
+import dev.cameramatch.core.WeaponEffect
 import dev.cameramatch.lan.LanInvitation
 import dev.cameramatch.lan.LanQr
+import dev.cameramatch.presentation.Sight
 import dev.cameramatch.presentation.WeaponLayer
 import dev.cameramatch.protocol.MatchMode
 import dev.cameramatch.protocol.RoomPhase
 import dev.cameramatch.protocol.TeamAssignment
 import dev.cameramatch.vision.EnrollmentSample
 import dev.cameramatch.vision.LocalObservation
-import dev.cameramatch.vision.ObservationMode
+import dev.cameramatch.vision.LookScan
 import dev.cameramatch.vision.ObservationRing
+import dev.cameramatch.vision.OpponentLook
 import dev.cameramatch.vision.Point
 import dev.cameramatch.vision.ReticleResult
+import dev.cameramatch.vision.ScanHint
 import dev.cameramatch.vision.TorsoView
-import dev.cameramatch.vision.FrameObserver
 import dev.cameramatch.vision.assessGroupReticle
 import dev.cameramatch.vision.assessReticle
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -103,8 +100,6 @@ internal fun MatchScreen(
     var cameraSession by remember { mutableStateOf<CameraSession?>(null) }
     var lastAnalysis by remember { mutableStateOf<MatchAnalysis?>(null) }
     val frames = remember { ObservationRing() }
-    val delayedHits = true
-    val maxFrameAge = if (delayedHits) DelayedFrameNanos else LiveFrameNanos
     var lastFreshMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     val state = client.snapshot
@@ -112,6 +107,8 @@ internal fun MatchScreen(
     val phase = state?.phase
     val round = phase == RoomPhase.ROOM_PHASE_ACTIVE || phase == RoomPhase.ROOM_PHASE_COUNTDOWN
     val showCamera = foreground && permission == CameraPermission.Granted && phase in CameraPhases
+    val loadout = settings.loadout
+    var wantsAim by remember { mutableStateOf(false) }
 
     DisposableEffect(activity, client) {
         val lifecycle = LifecycleEventObserver { _, event ->
@@ -155,24 +152,24 @@ internal fun MatchScreen(
     }
 
     val groupMode = state != null && state.rules.mode != MatchMode.MATCH_MODE_DUEL
-    val effectiveMaxFrameAge = if (groupMode) LiveFrameNanos else maxFrameAge
+    val maxFrameAge = if (groupMode) LiveFrameNanos else DelayedFrameNanos
     val evalNanos = SystemClock.elapsedRealtimeNanos()
     val generation = cameraSession?.previewGeneration
     val analysis = lastAnalysis?.takeIf { it.generation == generation }
     val cameraWarmedUp = showCamera && analysis != null && modelFailure == null
     // Compose cannot see new frames in the ring. The 40 ms clock makes Ready and the crosshair follow them.
-    val current = remember(now, generation, effectiveMaxFrameAge) {
-        frames.select(evalNanos, generation, maxAgeNanos = effectiveMaxFrameAge)
+    val current = remember(now, generation, maxFrameAge) {
+        frames.select(evalNanos, generation, maxAgeNanos = maxFrameAge)
     }
     val center = current?.let { Point(it.previewWidth / 2.0, it.previewHeight / 2.0) }
     val evaluated = when {
         center == null || generation == null -> ReticleResult.STALE
-        groupMode -> assessGroupReticle(current, center, evalNanos, checkNotNull(generation), effectiveMaxFrameAge).result
-        else -> assessReticle(current, center, evalNanos, checkNotNull(generation), effectiveMaxFrameAge)
+        groupMode -> assessGroupReticle(current, center, evalNanos, checkNotNull(generation), maxFrameAge).result
+        else -> assessReticle(current, center, evalNanos, checkNotNull(generation), maxFrameAge)
     }
 
     if (scanning && permission == CameraPermission.Granted && client.welcome == null) {
-        AltRealityHudTheme {
+        AltRealityTheme {
             Box(Modifier.fillMaxSize().background(AltPalette.SoftBlack)) {
                 InviteScanner(activity) {
                     scanning = false
@@ -201,14 +198,11 @@ internal fun MatchScreen(
         return
     }
 
-    val connectingMenu = client.welcome == null && !round && !showCamera
-    val lightMenu = connectingMenu || (!showCamera && !round)
-
-    RoomSurface(lightMenu = lightMenu) {
+    RoomSurface {
         Box(Modifier.fillMaxSize()) {
-            if (lightMenu) MenuBackdrop(showArchitecturalArt = false) {}
+            if (!showCamera && !round) MenuBackdrop {}
             if (showCamera) {
-                MatchCamera(activity, frames, groupMode, onSession = {
+                MatchCamera(activity, frames, client.opponentLook.takeUnless { groupMode }, onSession = {
                     cameraSession = it
                     lastAnalysis = null
                 }, onStatus = { failure ->
@@ -222,18 +216,18 @@ internal fun MatchScreen(
                     if (!round && foreground && observedAt >= frame.completedAtNanos && frame.completedAtNanos >= frame.sceneTimeNanos) {
                         lastAnalysis = MatchAnalysis(frame.transformGeneration, observedAt - frame.sceneTimeNanos)
                     }
-                    if (recorded && frames.select(observedAt, frame.transformGeneration, maxAgeNanos = effectiveMaxFrameAge) != null) {
+                    if (recorded && frames.select(observedAt, frame.transformGeneration, maxAgeNanos = maxFrameAge) != null) {
                         lastFreshMs = SystemClock.elapsedRealtime()
                     }
                 }
             }
-            if (round && own != null && state != null) {
+            if (round && own != null) {
                 val authorityNow = client.authorityTime(now)
                 val lastFresh = lastFreshMs != Long.MIN_VALUE && now - lastFreshMs <= 700
                 val firingAllowed = foreground && focused && generation != null && client.connected && phase == RoomPhase.ROOM_PHASE_ACTIVE &&
                     !state.hasPausedAtMs() && own.health > 0 && lastFresh && !menu && modelFailure == null
                 val opponent = if (groupMode && current != null && generation != null) {
-                    client.attributeGroupTarget(current, checkNotNull(center), evalNanos, checkNotNull(generation), effectiveMaxFrameAge)
+                    client.attributeGroupTarget(current, checkNotNull(center), evalNanos, checkNotNull(generation), maxFrameAge)
                 } else {
                     state.playersList.singleOrNull { it.slot != own.slot && !it.departed }
                 }
@@ -244,26 +238,29 @@ internal fun MatchScreen(
                 val shoot = fire@{
                     val evalNow = SystemClock.elapsedRealtimeNanos()
                     val gen = cameraSession?.previewGeneration ?: return@fire
-                    if (delayedHits && !groupMode) {
+                    if (!groupMode) {
                         client.shootDelayed(state.playersList.singleOrNull { it.slot != own.slot && !it.departed }, evalNow, gen)
                         return@fire
                     }
-                    val latest = frames.select(evalNow, gen, maxAgeNanos = effectiveMaxFrameAge)
+                    val latest = frames.select(evalNow, gen, maxAgeNanos = maxFrameAge)
                     val candidate = if (latest != null) {
                         val point = Point(latest.previewWidth / 2.0, latest.previewHeight / 2.0)
-                        if (groupMode) client.attributeGroupTarget(latest, point, evalNow, gen, effectiveMaxFrameAge)
-                        else if (assessReticle(latest, point, evalNow, gen, effectiveMaxFrameAge) == ReticleResult.VISIBLE_PERSON) {
-                            state.playersList.singleOrNull { it.slot != own.slot && !it.departed }
-                        } else null
+                        client.attributeGroupTarget(latest, point, evalNow, gen, maxFrameAge)
                     } else null
                     client.shoot(candidate)
                 }
                 val hitEvent = if (client.damageEvent?.shooterSlot == own.slot) client.hitEventId else 0L
+                val spec = own.spec
                 val reloading = own.hasReloadUntilMs() && own.reloadUntilMs > authorityNow
+                val canAim = showCamera && client.connected && !state.hasPausedAtMs() && own.health > 0 && !reloading && !menu
+                // Reloading or being out of the round lowers the gun. The player aims again when ready.
+                LaunchedEffect(canAim) { if (!canAim) wantsAim = false }
+                val aiming = wantsAim && canAim
+                val aim = aimProgress(aiming, loadout.sight, cameraSession, settings.reducedMotion)
                 if (showCamera && !state.hasPausedAtMs() && client.connected) {
                     WeaponLayer(
                         modifier = Modifier.fillMaxSize(),
-                        gun = settings.gun,
+                        loadout = loadout,
                         mirrored = settings.mirrored,
                         reducedMotion = settings.reducedMotion || reduceEffects,
                         volume = settings.volume,
@@ -273,18 +270,17 @@ internal fun MatchScreen(
                         hit = hitEvent,
                         damage = if (client.damageEvent?.targetSlot == own.slot) client.hitEventId else 0L,
                         reloadEnd = if (reloading) now + (own.reloadUntilMs - authorityNow) else 0L,
+                        reloadDurationMs = spec.reloadMs,
                         alive = own.health > 0,
+                        aiming = aiming,
                     )
                 }
-                val activeSpec = dev.cameramatch.core.WeaponSpec.entries.firstOrNull {
-                    "WEAPON_TYPE_${it.name}" == own.weapon.name
-                } ?: dev.cameramatch.core.WeaponSpec.RIFLE
                 RoundHud(
                     health = own.health,
                     ammo = client.displayAmmo,
-                    magazine = activeSpec.magazine,
-                    fireIntervalMs = activeSpec.fireIntervalMs,
-                    shotgunSpread = activeSpec.effect == dev.cameramatch.core.WeaponEffect.SPREAD,
+                    magazine = spec.magazine,
+                    fireIntervalMs = spec.fireIntervalMs,
+                    shotgunSpread = spec.effect == WeaponEffect.SPREAD,
                     eliminations = own.eliminations,
                     seconds = ((state.endsAtMs - authorityNow + 999) / 1000).coerceAtLeast(0),
                     status = when {
@@ -295,7 +291,7 @@ internal fun MatchScreen(
                         modelFailure != null -> modelFailure
                         !focused -> "Tap the screen to resume firing."
                         !lastFresh -> "Camera results are stale. Hold steady or improve lighting."
-                        evaluated == ReticleResult.AMBIGUOUS -> "Keep uninvolved people out of the play area."
+                        evaluated == ReticleResult.OTHER_PERSON -> "Someone else is in the way."
                         else -> null
                     },
                     reloading = reloading,
@@ -304,9 +300,14 @@ internal fun MatchScreen(
                     firingAllowed = firingAllowed,
                     hitEvent = hitEvent,
                     mirrored = settings.mirrored,
+                    sight = loadout.sight,
+                    aim = aim,
+                    aiming = aiming,
+                    canAim = canAim,
+                    onAim = { wantsAim = !wantsAim },
                     hudLayout = settings.hudLayout,
                     reloadDeadlineMs = if (reloading) now + (own.reloadUntilMs - authorityNow) else 0L,
-                    reloadDurationMs = activeSpec.reloadMs,
+                    reloadDurationMs = spec.reloadMs,
                     onFire = shoot,
                     onReload = client::reload,
                     onMenu = { menu = true },
@@ -349,7 +350,7 @@ internal fun MatchScreen(
 
                 val stepIndex = when {
                     client.welcome == null -> 1
-                    phase == RoomPhase.ROOM_PHASE_LOBBY && state != null && state.playersCount < 2 -> 2
+                    phase == RoomPhase.ROOM_PHASE_LOBBY && state.playersCount < 2 -> 2
                     phase == RoomPhase.ROOM_PHASE_LOBBY -> 3
                     phase == RoomPhase.ROOM_PHASE_CALIBRATION -> 4
                     else -> 4
@@ -393,41 +394,36 @@ internal fun MatchScreen(
                             if (client.status.isNotEmpty()) {
                                 Text(client.status, style = MaterialTheme.typography.bodySmall, color = AltPalette.ChampagneGold)
                             }
-                            if (state != null) {
-                                val calibrationAgeLimit = effectiveMaxFrameAge
-                                val calibrationStatus = when {
-                                    modelFailure != null -> modelFailure
-                                    own?.calibrated == true || (groupMode && state.hasCalibrationSubject() &&
-                                        own?.slot == state.calibrationSubject) -> null
-                                    evaluated != ReticleResult.STALE -> null
-                                    analysis == null -> "Checking the camera…"
-                                    analysis.ageNanos > calibrationAgeLimit -> stringResource(
-                                        R.string.calibration_frames_too_old,
-                                        (analysis.ageNanos + 999_999L) / 1_000_000L,
-                                        calibrationAgeLimit / 1_000_000L,
-                                    )
-                                    else -> "Hold your phone steady while the camera catches up."
-                                }
-                                if (calibrationStatus != null) {
-                                    Text(calibrationStatus, style = MaterialTheme.typography.bodySmall,
-                                        color = AltPalette.ChampagneGold)
-                                }
-                                CalibrationContent(
-                                    client = client,
-                                    state = state,
-                                    own = own,
-                                    groupMode = groupMode,
-                                    current = current,
-                                    center = center,
-                                    generation = generation,
-                                    cameraSession = cameraSession,
-                                    frames = frames,
-                                    evalNanos = evalNanos,
-                                    maxFrameAge = effectiveMaxFrameAge,
-                                    evaluated = evaluated,
-                                    darkSurface = true,
+                            val calibrationStatus = when {
+                                modelFailure != null -> modelFailure
+                                own?.calibrated == true || (groupMode && state.hasCalibrationSubject() &&
+                                    own?.slot == state.calibrationSubject) -> null
+                                evaluated != ReticleResult.STALE -> null
+                                analysis == null -> "Checking the camera…"
+                                analysis.ageNanos > maxFrameAge -> stringResource(
+                                    R.string.calibration_frames_too_old,
+                                    (analysis.ageNanos + 999_999L) / 1_000_000L,
+                                    maxFrameAge / 1_000_000L,
                                 )
+                                else -> "Hold your phone steady while the camera catches up."
                             }
+                            if (calibrationStatus != null) {
+                                Text(calibrationStatus, style = MaterialTheme.typography.bodySmall,
+                                    color = AltPalette.ChampagneGold)
+                            }
+                            CalibrationContent(
+                                client = client,
+                                state = state,
+                                own = own,
+                                groupMode = groupMode,
+                                current = current,
+                                center = center,
+                                generation = generation,
+                                cameraSession = cameraSession,
+                                frames = frames,
+                                evalNanos = evalNanos,
+                                maxFrameAge = maxFrameAge,
+                            )
                         }
                     }
                 } else {
@@ -466,17 +462,9 @@ internal fun MatchScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                if (lightMenu) {
-                                    BackLinkButton(text = "Leave room", onClick = goHome)
-                                } else {
-                                    HudPill(padding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
-                                        TextButton(onClick = goHome, modifier = Modifier.heightIn(min = 36.dp)) {
-                                            Text("Leave room", color = AltPalette.WarmOffWhite)
-                                        }
-                                    }
-                                }
+                                BackLinkButton(text = "Leave room", onClick = goHome)
                                 if (phase != RoomPhase.ROOM_PHASE_RESULTS) {
-                                    FlowStepBar(currentStep = stepIndex, darkSurface = !lightMenu)
+                                    FlowStepBar(currentStep = stepIndex)
                                 }
                             }
                         }
@@ -498,13 +486,13 @@ internal fun MatchScreen(
                             }
                         } else if (state != null) {
                             if (client.status.isNotEmpty()) {
-                                StatusBanner(text = client.status, darkSurface = !lightMenu)
+                                StatusBanner(text = client.status)
                             }
                             val owner = state.ownerSlot == own?.slot
-                            val cardColor = if (lightMenu) AltPalette.WarmCard else AltPalette.HudSurfaceStrong
-                            val cardBorder = if (lightMenu) AltPalette.WarmBorder else AltPalette.HudBorder
-                            val ink = if (lightMenu) AltPalette.SoftBlack else AltPalette.WarmOffWhite
-                            val inkMuted = if (lightMenu) AltPalette.SoftInkMuted else Color(0xFFC9C1B4)
+                            val cardColor = AltPalette.HudSurfaceStrong
+                            val cardBorder = AltPalette.HudBorder
+                            val ink = AltPalette.WarmOffWhite
+                            val inkMuted = Color(0xFFC9C1B4)
 
                             Surface(
                                 modifier = Modifier
@@ -566,11 +554,11 @@ internal fun MatchScreen(
                                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                         verticalAlignment = Alignment.CenterVertically,
                                                     ) {
-                                                        client.invitation?.let { InviteDisplay(it, darkSurface = !lightMenu) }
+                                                        client.invitation?.let { InviteDisplay(it) }
                                                         client.welcome?.takeIf { it.hasRoomLocator() }?.let {
                                                             Surface(
                                                                 shape = RoundedCornerShape(6.dp),
-                                                                color = if (lightMenu) AltPalette.WarmElevated else Color(0xFF26231E),
+                                                                color = Color(0xFF26231E),
                                                             ) {
                                                                 Text(
                                                                     "Code ${it.roomLocator}",
@@ -585,7 +573,7 @@ internal fun MatchScreen(
                                                     client.admission?.let { request ->
                                                         Surface(
                                                             shape = RoundedCornerShape(12.dp),
-                                                            color = if (lightMenu) AltPalette.WarmElevated else Color(0xFF26231E),
+                                                            color = Color(0xFF26231E),
                                                             border = BorderStroke(1.dp, AltPalette.ChampagneGold.copy(alpha = 0.45f)),
                                                         ) {
                                                             Row(
@@ -597,10 +585,7 @@ internal fun MatchScreen(
                                                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                                     Button(
                                                                         onClick = { client.approve(true) },
-                                                                        colors = if (lightMenu) primaryPillColors() else ButtonDefaults.buttonColors(
-                                                                            containerColor = AltPalette.ChampagneGold,
-                                                                            contentColor = AltPalette.SoftBlack,
-                                                                        ),
+                                                                        colors = primaryPillColors(),
                                                                         shape = RoundedCornerShape(6.dp),
                                                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
                                                                         modifier = Modifier.height(30.dp),
@@ -675,7 +660,7 @@ internal fun MatchScreen(
                                                         Text(
                                                             modelFailure ?: if (cameraWarmedUp) "Camera and local model ready." else "Warming up camera and model…",
                                                             style = MaterialTheme.typography.bodySmall,
-                                                            color = if (modelFailure != null) (if (lightMenu) AltPalette.MutedRedLight else AltPalette.MutedRedDark) else inkMuted,
+                                                            color = if (modelFailure != null) AltPalette.MutedRedDark else inkMuted,
                                                         )
                                                         Button(
                                                             onClick = {
@@ -687,10 +672,7 @@ internal fun MatchScreen(
                                                             },
                                                             enabled = own?.ready == true || cameraWarmedUp,
                                                             shape = RoundedCornerShape(6.dp),
-                                                            colors = if (lightMenu) primaryPillColors() else ButtonDefaults.buttonColors(
-                                                                containerColor = AltPalette.ChampagneGold,
-                                                                contentColor = AltPalette.SoftBlack,
-                                                            ),
+                                                            colors = primaryPillColors(),
                                                             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
                                                         ) {
                                                             Text(if (own?.ready == true) "Cancel ready" else "Ready")
@@ -835,6 +817,63 @@ internal fun MatchScreen(
     }
 }
 
+/** Shows the opponent to the phone from every side, so rounds that reach somebody else do not count. */
+@Composable
+private fun OpponentScan(scan: LookScan?, scanned: Boolean, done: Boolean, onStart: () -> Unit, onDone: () -> Unit) {
+    val gold = ButtonDefaults.buttonColors(
+        containerColor = AltPalette.ChampagneGold,
+        contentColor = AltPalette.SoftBlack,
+    )
+    val wide = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+    var started by remember { mutableStateOf(false) }
+    LaunchedEffect(scanned) {
+        if (started && scanned) {
+            started = false
+            onDone()
+        }
+    }
+    Text(
+        when {
+            done -> "Scan complete. Waiting for the other player."
+            scan == null && scanned -> "The last scan still fits if they wear the same clothes."
+            else -> when (scan?.hint) {
+                null, ScanHint.AIM_AT_OPPONENT ->
+                    "Keep the other player in the crosshair while they turn around once. Then swap."
+                ScanHint.MOVE_CLOSER -> "Move a little closer."
+                ScanHint.SHOW_WHOLE_BODY -> "Step back until you see them from head to hips."
+                ScanHint.ONE_PERSON_ONLY -> "Somebody else is too close to them. Wait until they stand alone."
+                ScanHint.SOMEONE_ELSE -> "That looks like somebody else. Aim at the other player again."
+            }
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = Color(0xFFC9C1B4),
+    )
+    when {
+        done -> Button({}, wide, enabled = false, shape = RoundedCornerShape(6.dp)) { Text("Ready") }
+        scan != null -> LinearProgressIndicator(
+            progress = { scan.progress },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).height(6.dp),
+            color = AltPalette.ChampagneGold,
+            trackColor = AltPalette.WarmOffWhite.copy(alpha = 0.18f),
+            drawStopIndicator = {},
+        )
+        scanned -> Button(onDone, wide, colors = gold, shape = RoundedCornerShape(6.dp)) { Text("Use the last scan") }
+    }
+    if (!done) {
+        val restart = {
+            started = true
+            onStart()
+        }
+        if (scan == null && !scanned) {
+            Button(restart, wide, colors = gold, shape = RoundedCornerShape(6.dp)) { Text("Scan opponent") }
+        } else {
+            TextButton(restart, Modifier.fillMaxWidth().heightIn(min = 34.dp)) {
+                Text("Scan again", color = AltPalette.WarmOffWhite, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
 @Composable
 private fun CalibrationContent(
     client: MatchController,
@@ -848,36 +887,14 @@ private fun CalibrationContent(
     frames: ObservationRing,
     evalNanos: Long,
     maxFrameAge: Long,
-    evaluated: ReticleResult,
-    darkSurface: Boolean,
 ) {
-    val ink = if (darkSurface) AltPalette.WarmOffWhite else AltPalette.SoftBlack
-    val inkMuted = if (darkSurface) Color(0xFFC9C1B4) else AltPalette.SoftInkMuted
+    val ink = AltPalette.WarmOffWhite
+    val inkMuted = Color(0xFFC9C1B4)
 
     if (!groupMode) {
-        Text(
-            "Point at the other player inside the crosshair to confirm calibration.",
-            style = MaterialTheme.typography.bodySmall,
-            color = inkMuted,
-        )
-        Button(
-            onClick = {
-                val gen = cameraSession?.previewGeneration ?: return@Button
-                val capturedAt = SystemClock.elapsedRealtimeNanos()
-                val frame = frames.select(capturedAt, gen, maxAgeNanos = maxFrameAge) ?: return@Button
-                val point = Point(frame.previewWidth / 2.0, frame.previewHeight / 2.0)
-                if (assessReticle(frame, point, capturedAt, gen, maxFrameAge) == ReticleResult.VISIBLE_PERSON) client.calibrate()
-            },
-            enabled = evaluated == ReticleResult.VISIBLE_PERSON && own?.calibrated != true,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AltPalette.ChampagneGold,
-                contentColor = AltPalette.SoftBlack,
-            ),
-            shape = RoundedCornerShape(6.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
-        ) {
-            Text(if (own?.calibrated == true) "Calibrated" else "Confirm calibration")
-        }
+        // Compose cannot see the scan advance. This screen reads it again on every tick of its clock.
+        val look = client.opponentLook
+        OpponentScan(look.scan, look.ready, own?.calibrated == true, onStart = look::startScan, onDone = client::calibrate)
     } else {
         val subjectSlot = if (state.hasCalibrationSubject()) state.calibrationSubject else 0
         Text("Stage ${state.calibrationStage}: Player $subjectSlot", style = MaterialTheme.typography.titleMedium, color = ink)
@@ -957,7 +974,7 @@ private fun CalibrationContent(
 }
 
 @Composable
-private fun FlowStepBar(currentStep: Int, darkSurface: Boolean) {
+private fun FlowStepBar(currentStep: Int) {
     val steps = listOf("Connect", "Invite", "Ready", "Calibrate")
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -978,8 +995,7 @@ private fun FlowStepBar(currentStep: Int, darkSurface: Boolean) {
                         .background(
                             when {
                                 active || completed -> AltPalette.ChampagneGold
-                                darkSurface -> AltPalette.WarmOffWhite.copy(alpha = 0.25f)
-                                else -> AltPalette.WarmBorder
+                                else -> AltPalette.WarmOffWhite.copy(alpha = 0.25f)
                             }
                         )
                 )
@@ -988,10 +1004,8 @@ private fun FlowStepBar(currentStep: Int, darkSurface: Boolean) {
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                     color = when {
-                        active && darkSurface -> AltPalette.WarmOffWhite
-                        active -> AltPalette.SoftBlack
-                        darkSurface -> AltPalette.WarmOffWhite.copy(alpha = 0.5f)
-                        else -> AltPalette.SoftInkMuted.copy(alpha = 0.65f)
+                        active -> AltPalette.WarmOffWhite
+                        else -> AltPalette.WarmOffWhite.copy(alpha = 0.6f)
                     },
                 )
             }
@@ -1000,32 +1014,26 @@ private fun FlowStepBar(currentStep: Int, darkSurface: Boolean) {
 }
 
 @Composable
-private fun StatusBanner(text: String, darkSurface: Boolean) {
+private fun StatusBanner(text: String) {
     Surface(
         modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp),
         shape = RoundedCornerShape(14.dp),
-        color = if (darkSurface) AltPalette.HudSurfaceStrong else AltPalette.WarmCard,
-        border = BorderStroke(1.dp, if (darkSurface) AltPalette.HudBorder else AltPalette.ChampagneGold.copy(alpha = 0.55f)),
+        color = AltPalette.HudSurfaceStrong,
+        border = BorderStroke(1.dp, AltPalette.HudBorder),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.bodySmall,
-            color = if (darkSurface) AltPalette.WarmOffWhite else AltPalette.SoftBlack,
+            color = AltPalette.WarmOffWhite,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
         )
     }
 }
 
 @Composable
-private fun RoomSurface(lightMenu: Boolean, content: @Composable () -> Unit) {
-    if (lightMenu) {
-        AltRealityMenuTheme {
-            Surface(Modifier.fillMaxSize(), color = AltPalette.WarmOffWhite, content = content)
-        }
-    } else {
-        AltRealityHudTheme {
-            Surface(Modifier.fillMaxSize(), color = AltPalette.SoftBlack, content = content)
-        }
+private fun RoomSurface(content: @Composable () -> Unit) {
+    AltRealityTheme {
+        Surface(Modifier.fillMaxSize(), color = AltPalette.SoftBlack, content = content)
     }
 }
 
@@ -1068,7 +1076,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                             onClick = { client.dedicated(host.trim(), port.toIntOrNull() ?: 0, code.trim()) },
                             shape = RoundedCornerShape(6.dp),
                             modifier = Modifier.heightIn(min = 44.dp),
-                        ) { Text("Join", color = AltPalette.SoftBlack) }
+                        ) { Text("Join", color = AltPalette.WarmOffWhite) }
                     }
                 }
             }
@@ -1095,7 +1103,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                     Text(
                                         "Host a room",
                                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 22.sp),
-                                        color = AltPalette.SoftBlack,
+                                        color = AltPalette.WarmOffWhite,
                                     )
                                 }
                                 Text(
@@ -1156,7 +1164,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                     Text(
                                         "Join a room",
                                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 22.sp),
-                                        color = AltPalette.SoftBlack,
+                                        color = AltPalette.WarmOffWhite,
                                     )
                                 }
                                 Text(
@@ -1188,7 +1196,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                             .weight(1f)
                                             .height(38.dp)
                                             .clip(TacticalActionShape)
-                                            .background(AltPalette.WarmOffWhite)
+                                            .background(AltPalette.WarmElevated)
                                             .border(1.dp, AltPalette.WarmBorder, TacticalActionShape)
                                             .padding(horizontal = 14.dp),
                                         contentAlignment = Alignment.CenterStart,
@@ -1205,8 +1213,8 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                             value = text,
                                             onValueChange = { text = it },
                                             singleLine = true,
-                                            textStyle = MaterialTheme.typography.bodySmall.copy(color = AltPalette.SoftBlack),
-                                            cursorBrush = SolidColor(AltPalette.SoftBlack),
+                                            textStyle = MaterialTheme.typography.bodySmall.copy(color = AltPalette.WarmOffWhite),
+                                            cursorBrush = SolidColor(AltPalette.WarmOffWhite),
                                             modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
@@ -1216,7 +1224,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                         shape = TacticalActionShape,
                                         border = BorderStroke(
                                             1.dp,
-                                            if (invite != null) AltPalette.SoftBlack else AltPalette.WarmBorder,
+                                            if (invite != null) AltPalette.WarmOffWhite else AltPalette.WarmBorder,
                                         ),
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                                         modifier = Modifier.height(38.dp),
@@ -1224,7 +1232,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
                                         Text(
                                             "Join",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = if (invite != null) AltPalette.SoftBlack else AltPalette.SoftInkMuted,
+                                            color = if (invite != null) AltPalette.WarmOffWhite else AltPalette.SoftInkMuted,
                                         )
                                     }
                                 }
@@ -1266,12 +1274,12 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
             Surface(
                 shape = RoundedCornerShape(6.dp),
                 color = AltPalette.WarmCard,
-                border = BorderStroke(1.dp, AltPalette.MutedRedLight.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, AltPalette.MutedRedDark.copy(alpha = 0.45f)),
             ) {
                 Text(
                     statusText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = AltPalette.MutedRedLight,
+                    color = AltPalette.MutedRedDark,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
                 )
             }
@@ -1280,7 +1288,7 @@ private fun ConnectForm(client: MatchController, online: Boolean, statusText: St
 }
 
 @Composable
-private fun InviteDisplay(invite: LanInvitation, darkSurface: Boolean) {
+private fun InviteDisplay(invite: LanInvitation) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton(
         onClick = { open = true },
@@ -1292,7 +1300,7 @@ private fun InviteDisplay(invite: LanInvitation, darkSurface: Boolean) {
         Text(
             "Share invitation",
             style = MaterialTheme.typography.labelMedium,
-            color = if (darkSurface) AltPalette.WarmOffWhite else AltPalette.SoftBlack,
+            color = AltPalette.WarmOffWhite,
         )
     }
     if (!open) return
@@ -1301,7 +1309,7 @@ private fun InviteDisplay(invite: LanInvitation, darkSurface: Boolean) {
     AlertDialog(
         onDismissRequest = { open = false },
         containerColor = AltPalette.WarmCard,
-        titleContentColor = AltPalette.SoftBlack,
+        titleContentColor = AltPalette.WarmOffWhite,
         textContentColor = AltPalette.SoftInkMuted,
         shape = RoundedCornerShape(22.dp),
         title = { Text("Room invitation", style = MaterialTheme.typography.titleLarge) },
@@ -1367,38 +1375,31 @@ private fun InviteScanner(activity: ComponentActivity, onInvite: (LanInvitation)
 private fun MatchCamera(
     activity: ComponentActivity,
     frames: ObservationRing,
-    groupMode: Boolean,
+    look: OpponentLook?,
     onSession: (CameraSession?) -> Unit,
     onStatus: (String?) -> Unit,
     onFrame: (LocalObservation, Boolean) -> Unit,
 ) {
     val preview = remember { PreviewView(activity) }
-    val mode = if (groupMode) ObservationMode.GROUP else ObservationMode.DUEL
-    val analysisMode = remember { AtomicReference(mode) }
-    SideEffect {
-        if (analysisMode.getAndSet(mode) != mode) frames.invalidate(SystemClock.elapsedRealtimeNanos())
-    }
+    val opponentLook by rememberUpdatedState(look)
     val frameCallback by rememberUpdatedState(onFrame)
     val statusCallback by rememberUpdatedState(onStatus)
     DisposableEffect(preview) {
         var disposed = false
         val worker = VisionRuntime.executor
-        val model = AtomicReference<FrameObserver>(VisionRuntime.current())
         lateinit var session: CameraSession
         session = CameraSession(preview, activity, { status ->
             if (status is CameraStatus.Failed && !disposed) activity.mainExecutor.execute {
                 if (!disposed) statusCallback(status.reason)
             }
         }, worker) { frame ->
-            val frameMode = analysisMode.get()
-            val result = model.get()?.observe(frame, frameMode)
-            if (result != null && frameMode == analysisMode.get()) {
+            val seen = VisionRuntime.current()?.observe(frame)
+            if (seen != null) {
+                val result = opponentLook?.judge(seen) ?: seen
                 val recorded = frames.record(result, session.previewGeneration)
                 activity.mainExecutor.execute {
                     val currentGeneration = session.previewGeneration
-                    if (!disposed && currentGeneration != null && currentGeneration == result.transformGeneration &&
-                        frameMode == analysisMode.get()
-                    ) {
+                    if (!disposed && currentGeneration != null && currentGeneration == result.transformGeneration) {
                         statusCallback(null)
                         frameCallback(result, recorded)
                     }
@@ -1406,11 +1407,8 @@ private fun MatchCamera(
             }
         }
         onSession(session)
-        if (model.get() == null) {
-            VisionRuntime.ensureReady(activity) { result ->
-                model.set(result.getOrNull())
-                if (!disposed && result.isFailure) statusCallback("The local camera model couldn't be verified.")
-            }
+        VisionRuntime.ensureReady(activity) { result ->
+            if (!disposed && result.isFailure) statusCallback("The local camera model couldn't be verified.")
         }
         val sensors = activity.getSystemService(SensorManager::class.java)
         val gyro = sensors?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
@@ -1440,6 +1438,7 @@ private fun MatchCamera(
     AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
 }
 
+/** The controls of a round. Practice shows its own [trainingHeader] instead of health, time and menu. */
 @Composable
 internal fun RoundHud(
     health: Int,
@@ -1456,6 +1455,11 @@ internal fun RoundHud(
     firingAllowed: Boolean,
     hitEvent: Long,
     mirrored: Boolean,
+    sight: Sight,
+    aim: State<Float>,
+    aiming: Boolean,
+    canAim: Boolean,
+    onAim: () -> Unit,
     onFire: () -> Unit,
     onReload: () -> Unit,
     onMenu: () -> Unit,
@@ -1494,39 +1498,7 @@ internal fun RoundHud(
         }
     }
     Box(Modifier.fillMaxSize()) {
-        Canvas(Modifier.fillMaxSize()) {
-            val active = reticle == ReticleResult.VISIBLE_PERSON
-            val lineColor = when {
-                active && protected -> AltPalette.WarmOffWhite.copy(alpha = 0.65f)
-                active -> AltPalette.ChampagneGold
-                else -> AltPalette.WarmOffWhite
-            }
-            val width = 1.8.dp.toPx()
-            val span = 12.dp.toPx()
-            val gap = 4.5.dp.toPx()
-            drawLine(lineColor, Offset(center.x - span, center.y), Offset(center.x - gap, center.y), width, StrokeCap.Round)
-            drawLine(lineColor, Offset(center.x + gap, center.y), Offset(center.x + span, center.y), width, StrokeCap.Round)
-            drawLine(lineColor, Offset(center.x, center.y - span), Offset(center.x, center.y - gap), width, StrokeCap.Round)
-            drawLine(lineColor, Offset(center.x, center.y + gap), Offset(center.x, center.y + span), width, StrokeCap.Round)
-            drawCircle(lineColor, radius = 1.6.dp.toPx(), center = center)
-            if (shotgunSpread) {
-                drawCircle(
-                    color = lineColor.copy(alpha = 0.45f),
-                    radius = 34.dp.toPx(),
-                    center = center,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4.dp.toPx()),
-                )
-            }
-
-            if (confirmed) {
-                val hs = 10.dp.toPx()
-                val hg = 4.dp.toPx()
-                drawLine(AltPalette.ChampagneGold, Offset(center.x - hs, center.y - hs), Offset(center.x - hg, center.y - hg), 2.2.dp.toPx(), StrokeCap.Round)
-                drawLine(AltPalette.ChampagneGold, Offset(center.x + hg, center.y + hg), Offset(center.x + hs, center.y + hs), 2.2.dp.toPx(), StrokeCap.Round)
-                drawLine(AltPalette.ChampagneGold, Offset(center.x + hs, center.y - hs), Offset(center.x + hg, center.y - hg), 2.2.dp.toPx(), StrokeCap.Round)
-                drawLine(AltPalette.ChampagneGold, Offset(center.x - hg, center.y + hg), Offset(center.x - hs, center.y + hs), 2.2.dp.toPx(), StrokeCap.Round)
-            }
-        }
+        AimPicture(sight, aim, shotgunSpread, reticle == ReticleResult.VISIBLE_PERSON, protected, confirmed)
 
         Box(Modifier.fillMaxSize().safeDrawingPadding().padding(14.dp)) {
             if (trainingHeader != null) {
@@ -1648,6 +1620,8 @@ internal fun RoundHud(
             }
 
             }
+
+            HudPiece(hudLayout, HudPart.AIM, mirrored) { AimButton(sight, aiming, canAim, onClick = onAim) }
 
             HudPiece(hudLayout, HudPart.RELOAD, mirrored) {
                 Box(

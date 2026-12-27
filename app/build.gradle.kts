@@ -19,6 +19,8 @@ android {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "release.pro")
+            // Phones only. Emulators use a debug build.
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         }
     }
 
@@ -34,8 +36,6 @@ android {
 }
 
 dependencies {
-    debugImplementation(libs.litert.gpu)
-    debugImplementation(libs.litert)
     implementation(project(":camera"))
     implementation(project(":vision"))
     implementation(project(":lan"))

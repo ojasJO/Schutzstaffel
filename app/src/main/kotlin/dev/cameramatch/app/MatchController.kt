@@ -22,6 +22,7 @@ import dev.cameramatch.transport.TlsRoomListener
 import dev.cameramatch.vision.EnrollmentSample
 import dev.cameramatch.vision.GroupCalibration
 import dev.cameramatch.vision.LocalObservation
+import dev.cameramatch.vision.OpponentLook
 import dev.cameramatch.vision.Point
 import dev.cameramatch.vision.ReticleResult
 import dev.cameramatch.vision.ShotMatch
@@ -54,6 +55,9 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     private var acknowledged: Map<Long, Long> = emptyMap()
     private var resetSequenceOnSnapshot = false
     private val groupGallery = GroupSessionBridge()
+
+    /** Filled by the scan before a duel. The camera worker asks it who is in each frame. */
+    val opponentLook = OpponentLook()
     private val delayedShots = DelayedShots<Shot>()
     private var reloadAfterShots = false
 
@@ -244,6 +248,8 @@ internal class MatchController(private val context: Context) : AutoCloseable {
                 admission = null
                 groupGallery.clear()
                 groupCalibration = null
+                // Rejoining the same room keeps the scan, so the match can go on.
+                if (welcome?.roomId != message.welcome.roomId) opponentLook.clear()
                 dropDelayedShots()
                 welcome = message.welcome
                 disconnected = false
@@ -284,6 +290,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
                     pending = pending.filterKeys { it > fresh.lastProcessedSequence && (acknowledged[it] ?: Long.MAX_VALUE) > fresh.revision }
                     acknowledged = acknowledged.filterKeys { it in pending }
                 }
+                if (fresh.playersList.none { it.slot != welcome?.slot && !it.departed }) opponentLook.clear()
                 snapshot = fresh
                 groupCalibration = groupGallery.sync(fresh, welcome?.slot ?: 0)
             }
@@ -418,7 +425,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     fun shoot(target: PlayerState?) {
         val own = player ?: return
         val state = snapshot ?: return
-        val sentRecently = pending.values.maxOrNull()?.let { SystemClock.elapsedRealtime() - it < 190 } == true
+        val sentRecently = pending.values.maxOrNull()?.let { SystemClock.elapsedRealtime() - it < own.spec.fireIntervalMs - 10 } == true
         if (sentRecently || !canFire(state, own)) return
         val seq = nextSequence + 1
         val shot = Shot.newBuilder().setMatchId(state.matchId).setSequence(seq).setShooterLifeId(own.lifeId)
@@ -439,7 +446,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         val shot = Shot.newBuilder().setMatchId(state.matchId).setShooterLifeId(own.lifeId)
             .setLocalShotTimeMs(firedAtNanos / 1_000_000)
         if (target != null) shot.setTargetSlot(target.slot).setTargetLifeId(target.lifeId)
-        if (!delayedShots.fire(shot.build(), firedAtNanos, generation)) return
+        if (!delayedShots.fire(shot.build(), firedAtNanos, generation, own.spec.spacingNanos)) return
         waitingShots = delayedShots.size
         attemptedShot++
     }
@@ -603,6 +610,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         groupGallery.clear()
+        opponentLook.clear()
         stopDiscovery()
         val current = link
         val host = hosting

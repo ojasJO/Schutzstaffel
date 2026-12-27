@@ -6,10 +6,10 @@ import dev.cameramatch.vision.ShotMatch
  * Fired rounds waiting for the camera frame their player saw.
  *
  * The player hears the round at once. The authority receives it after the frame is judged, in firing order and
- * no faster than the client's normal fire rate, because the authority checks cadence when a shot arrives.
+ * no faster than the gun's fire rate, because the authority checks cadence when a shot arrives.
  */
-internal class DelayedShots<T>(private val spacingNanos: Long = 190_000_000L) {
-    private class Waiting<T>(val shot: T, val firedAtNanos: Long, val generation: Long) {
+internal class DelayedShots<T> {
+    private class Waiting<T>(val shot: T, val firedAtNanos: Long, val generation: Long, val spacingNanos: Long) {
         var frame: ShotMatch = ShotMatch.Waiting
     }
 
@@ -22,11 +22,11 @@ internal class DelayedShots<T>(private val spacingNanos: Long = 190_000_000L) {
 
     val size: Int get() = waiting.size
 
-    /** Returns false when the previous round was fired too recently. */
-    fun fire(shot: T, nowNanos: Long, generation: Long): Boolean {
+    /** Returns false when the previous round was fired less than [spacingNanos] ago. */
+    fun fire(shot: T, nowNanos: Long, generation: Long, spacingNanos: Long): Boolean {
         if (firedAt != Long.MIN_VALUE && nowNanos - firedAt < spacingNanos) return false
         firedAt = nowNanos
-        waiting.addLast(Waiting(shot, nowNanos, generation))
+        waiting.addLast(Waiting(shot, nowNanos, generation, spacingNanos))
         return true
     }
 
@@ -36,7 +36,7 @@ internal class DelayedShots<T>(private val spacingNanos: Long = 190_000_000L) {
         for (round in waiting) if (round.frame == ShotMatch.Waiting) round.frame = match(round.firedAtNanos, round.generation)
         val oldest = waiting.firstOrNull() ?: return null
         if (oldest.frame == ShotMatch.Waiting) return null
-        if (releasedAt != Long.MIN_VALUE && nowNanos - releasedAt < spacingNanos) return null
+        if (releasedAt != Long.MIN_VALUE && nowNanos - releasedAt < oldest.spacingNanos) return null
         waiting.removeFirst()
         releasedAt = nowNanos
         return Judged(oldest.shot, oldest.frame, oldest.generation)

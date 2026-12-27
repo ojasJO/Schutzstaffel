@@ -34,6 +34,7 @@ enum class WeaponSpec(
     val effectLabel: String,
 ) {
     RIFLE("5.56 Standard", damage = 20, magazine = 25, fireIntervalMs = 200L, reloadMs = 2_000L, WeaponEffect.NONE, "Balanced"),
+    CARBINE("5.56 Short", damage = 17, magazine = 30, fireIntervalMs = 160L, reloadMs = 1_900L, WeaponEffect.NONE, "Fast handling"),
     SMG("9mm Rapid", damage = 12, magazine = 32, fireIntervalMs = 100L, reloadMs = 1_800L, WeaponEffect.STAGGER, "Rapid stagger"),
     PISTOL("9mm Sidearm", damage = 20, magazine = 15, fireIntervalMs = 180L, reloadMs = 1_300L, WeaponEffect.NONE, "Fast reload"),
     REVOLVER(".44 Magnum", damage = 35, magazine = 6, fireIntervalMs = 420L, reloadMs = 2_200L, WeaponEffect.FLINCH, "Heavy flinch"),

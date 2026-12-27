@@ -1,80 +1,103 @@
-"""Rebuild the gun collection from its pinned open-source files.
+"""Rebuild the gun collection, its attachments and its sounds from pinned open-source files.
 
-Models: Quaternius, "Low Poly Animated Guns" (CC0). Sounds: cues from zees-games/fc-weapons, cut from CC0
-recordings. THIRD_PARTY_NOTICES.md lists every author. The converter is FBX2glTF 0.13.1 from godotengine.
+Models and sounds come from zees-games/fc-weapons. THIRD_PARTY_NOTICES.md lists the original author and licence of
+each one. Run make_skins.py afterwards, because the finishes are painted onto these models.
 
-    python presentation/tools/import_guns.py --pack "FPS Pack.zip" --fbx2gltf FBX2glTF.exe --sounds fc-weapons
+    python presentation/tools/import_guns.py --source fc-weapons/addons/fc_weapons/assets [--sounds]
 
-Needs Python 3.11, numpy and soundfile. Each output model has rigid parts, baked colours and three clips:
-Idle (2 s, resets every part), Fire (shorter than the 200 ms shot interval) and Reload (2 s, the server's reload).
+Needs Python 3.11, numpy and Pillow (soundfile for --sounds). Lengths are metres, the muzzle points to -z.
+Each gun has separate moving parts, empty Muzzle and Optic nodes that hold attachments, an Eye node behind its iron
+sights, and three clips: Idle (resets every part), Fire (shorter than the 200 ms shot interval) and Reload (2 s, the
+authority's reload).
 """
 import argparse
 import hashlib
-import json
 import math
 from pathlib import Path
 import shutil
-import struct
-import subprocess
-import tempfile
-from zipfile import ZipFile
 
 import numpy as np
 
-PACK_SHA256 = '1af9e37e9852dea6bb5e1db8b93a057e067e740083a5ba48e6bb13fc8d19ccaf'
-SOUNDS_COMMIT = '7a65054dcaecba700ac37989854effae0521d5b0'
-MAIN = Path(__file__).resolve().parents[1] / 'src/main'
-RELOAD, FIRE, RATE = 2.0, .18, 30
+from gunkit import Model, Writer, jpeg, matrix, multiply, sheet, turn
 
-# The pack stores its colours in Blender's own format only, so these follow the author's preview picture.
-# length: size in scene units. mount: position, then yaw and pitch in degrees. grip: extra turn while reloading, as
-# x, y, z, yaw, pitch, roll. fire and reload: (source clip, source start, source end, start, end).
-# enter: (part, start, end, offset) brings a part in from outside. hide: parts that exist only between two times.
+COMMIT = '7a65054dcaecba700ac37989854effae0521d5b0'
+MAIN = Path(__file__).resolve().parents[1] / 'src/main'
+RELOAD, FIRE = 2.0, .18
+
+SOURCES = {
+    'models/rifle.glb': 'f50a63a45572ea1b8201eacded2fea87852c8813e0ff5f5a1c7e8304cdd92587',
+    'models/carbine.glb': 'b7e63afa3a20080fa5f1492fca2e0256ff811cc1fa5bc886a56cb2a3ff727536',
+    'models/smg.glb': '56190fc9905d665e039ff00d4b48ea5baa5e5304b8b1f3630da489e1c74a3ac0',
+    'models/pistol_ph.glb': 'dd52596b3e001c0e3b749416f0e68156171129e8b17b06e86bd15576767ef0e3',
+    'models/revolver.glb': '7c48b9d2a7fafec487b5354466b903ae2c4df06c44bea7ed762d685034e1f1da',
+    'models/pump_shotgun.glb': 'b14b8c457ef574462e40a417d4c610bb444d7db13048109fcf39d833290f216e',
+    'models/marksman.glb': '5d57ff4cf649a8a7446c3c68f68fee48fea2484242d8424dde2df2309d72fdb0',
+    'attachments/suppressor.glb': '1c9f1e7058943cd02752ac19d3985d83b8d34f8928b5550154a6083aa429bb54',
+    'attachments/compensator.glb': '0ace189c5bca620e913c0d7ee05e6d071b6b06b2e59eccc27846d5c6c9635491',
+    'attachments/red_dot.glb': '565c098b812671ee61484d3915b2bb8a0a4303355f1ede98e240bff3ab4a7570',
+    'attachments/holo.glb': '37fca10e0002a95e32a8cc52c134485e57bdb9041a5ddeb86be29413d1d67f12',
+    'attachments/prism_3x.glb': 'dca90d3a78ac74b0145b6e22996993f48fa349911919d5cc1a0a32e1b2ecf9f0',
+}
+
+# source: file name. marks: makers' names to remove, as left, top, right, bottom in the combined sheet. tone: darkens pale metal. cells: which source materials share the sheet, and their size in pixels.
+# parts: moving part and its source nodes; every other node joins Body. irons: hidden while a sight is fitted.
+# optic: position and size of a fitted sight, and the part that carries it. mount: position, yaw and pitch in the hand.
+# grip: how the whole gun moves during a reload, as x, y, z, yaw, pitch, roll.
 GUNS = {
-    'smg': dict(
-        source='P90', length=.92, mount=(.25, -.29, -.80, 14, 7), grip=(.02, .05, -.04, 18, 6, -20),
-        colors={'Material.001': 0x4d4556, 'Material.003': 0x8a8296, 'Material.004': 0x8c82a0},
-        fire=[('Fire', 0, .23, 0, FIRE)],
-        reload=[('Reload', 0, .37, .25, .80), ('Reload', .43, .80, 1.0, 1.55)],
-        sounds=dict(fire='smg', draw='rifle')),
-    'pistol': dict(
-        source='Pistol', length=.50, yaw=90, mount=(.22, -.20, -.74, 12, 5), grip=(-.03, .17, -.04, 32, 12, -14),
-        colors={'Metal': 0x8b8c96, 'DarkerMetal': 0xa4a5b0, 'Wood': 0xb9803a, 'Magazine': 0x6b6c78,
-                'Muzzle': 0xe2e2e8, 'Material.003': 0x74757e},
-        fire=[('Fire', .22, .57, 0, FIRE)],
-        reload=[('Reload', 0, .30, .20, .62), ('Reload', .42, .70, .95, 1.35), ('Slide', 0, .30, 1.45, 1.80)],
-        sounds=dict(fire='pistol', draw='pistol')),
-    'revolver': dict(
-        source='Revolver', length=.54, mount=(.22, -.20, -.76, 12, 5), grip=(-.02, .06, .02, 32, 10, 14),
-        colors={'Metal': 0xd4d6da, 'Black': 0x33333a, 'Wood': 0x8f4a34, 'BulletYellow': 0xd9a336, 'BulletTip': 0xb8683c},
-        fire=[('Fire', .24, .70, 0, FIRE)],
-        reload=[('Reload', 0, 1.90, .20, 1.80)],
-        hide={'Quick': (.20, 1.80), 'Bullets': (.20, 2.0)},
-        sounds=dict(fire='revolver', draw='pistol')),
     'rifle': dict(
-        source='Rifle', length=1.42, mount=(.24, -.23, -.62, 9, 5), grip=(-.01, .0, -.10, 7, 4, 24),
-        colors={'Black': 0x3a3a3e, 'BulletYellow': 0xd9a336, 'BulletOrange': 0xb8683c, 'Metal': 0xb9bdbf,
-                'LightWood': 0xb6724b, 'DarkWood': 0x54412d, 'Barrels': 0xc3c6c9},
-        fire=[('FireWOBullet', .33, 1.10, 0, FIRE)],
-        reload=[('Reload', 0, 1.10, .62, 1.45)],
-        enter=[('Magazine', .38, .72, (.10, .24, .22))], hide={'Magazine': (.38, 2.0)}, visible=['Magazine'],
-        sounds=dict(fire='rifle', draw='rifle')),
+        source='rifle', credit='Lamoot, CC0 1.0', cells=[([0], 1024)],
+        parts=dict(Magazine=['magazine'], Bolt=['bolt']), irons=[],
+        muzzle=(0, .029, -.573), optic=((0, .058, -.077), 1.4, 'Body'),
+        mount=(.135, -.150, -.33, 8, 4), grip=(-.030, .035, -.02, 12, 13, -24),
+        reload=dict(kind='magazine', drop=(0, -.24, .03), tilt=-22, bolt=(0, 0, .075)), kick=(.016, 1.6)),
+    'carbine': dict(
+        source='carbine', credit='SpatialNeglect, CC BY 4.0', tone=.36, cells=[([0], 1024)],
+        parts=dict(Magazine=['magazine'], Bolt=['bolt']), irons=['rear_base', 'rear_ring'],
+        muzzle=(-.001, .051, -.477), optic=((-.001, .086, -.036), 1.1, 'Body'),
+        mount=(.135, -.165, -.33, 8, 4), grip=(-.030, .040, -.02, 12, 13, -24),
+        reload=dict(kind='magazine', drop=(0, -.24, .01), tilt=0, bolt=(0, 0, .040)), kick=(.013, 1.2)),
+    'smg': dict(
+        source='smg', credit='Rotuma, CC BY 4.0', tone=.32, cells=[([0], 1024), ([1], 512)],
+        parts=dict(Magazine=['magazine'], Bolt=['bolt']),
+        irons=['rear_base', 'rear_ring', 'front_tower', 'front_hood', 'front_post', 'front_bead'],
+        muzzle=(0, .0345, -.387), optic=((0, .114, -.078), 1.2, 'Body'),
+        mount=(.130, -.175, -.33, 9, 4), grip=(-.030, .040, -.02, 12, 13, -24),
+        reload=dict(kind='magazine', drop=(0, -.24, -.02), tilt=0, bolt=(0, 0, .050)), kick=(.010, .9)),
+    'pistol': dict(
+        source='pistol_ph', credit='Mateusz Sadek (Poly Haven), CC0 1.0', cells=[([0], 1024)],
+        parts=dict(Magazine=['magazine'], Slide=['slide', 'rear_notch-1', 'rear_notch1', 'front_bead'],
+                   Hammer=['hammer']), irons=[],
+        muzzle=(0, .058, -.211), optic=((0, .067, -.072), .65, 'Slide'),
+        mount=(.088, -.118, -.30, 8, 3), grip=(-.030, .045, .01, 20, 16, -18),
+        reload=dict(kind='magazine', drop=(0, -.20, .045), tilt=0, bolt=(0, 0, .030), part='Slide'), kick=(.012, 3.0)),
+    'revolver': dict(
+        source='revolver', credit='Mateusz Woliński, CC BY 4.0', cells=[([0, 2], 1024)],
+        parts=dict(Cylinder=['cylinder', 'aw_part_r18_cylinder_part_black'], Hammer=['bolt']), irons=[],
+        muzzle=(0, .031, -.254), optic=((0, .041, -.090), .72, 'Body'),
+        mount=(.092, -.110, -.31, 8, 3), grip=(-.025, .045, .01, 18, 14, 16),
+        reload=dict(kind='cylinder'), kick=(.014, 5.0)),
     'shotgun': dict(
-        source='Shotgun', length=1.36, mount=(.24, -.23, -.64, 9, 5), grip=(.02, .05, -.06, 9, 6, -34),
-        colors={'Barrels': 0xd6d8da, 'DarkMetal': 0xb0b2b5, 'Black': 0x37373b, 'BulletRed': 0xd8342a,
-                'BulletYellow': 0xe0a52c, 'Trigger': 0x4a4a50},
-        fire=[('FireWBullet', .05, .44, 0, FIRE)],
-        reload=[('Reload', 0, .23, 1.42, 1.78)],
-        enter=[('Bullet', .25, .52, (.06, -.26, .10)), ('Bullet', .60, .87, (.06, -.26, .10)),
-               ('Bullet', .95, 1.22, (.06, -.26, .10))],
-        sounds=dict(fire='shotgun', draw='rifle')),
+        source='pump_shotgun', credit='8sianDude, CC BY 4.0', cells=[([0], 1024)],
+        marks=[(136, 528, 153, 677), (138, 431, 153, 485), (564, 351, 583, 441), (605, 469, 617, 582),
+               (925, 486, 944, 564)],
+        parts=dict(Pump=['shotgunpomp']), irons=['rear_base', 'rear_ring', 'front_post', 'front_bead'],
+        muzzle=(0, .057, -.648), optic=((0, .070, -.080), 1.5, 'Body'),
+        mount=(.135, -.150, -.34, 8, 4), grip=(-.060, .075, -.02, 26, 14, -62),
+        reload=dict(kind='shells', port=(0, -.004, -.150)), kick=(.024, 3.2)),
     'sniper': dict(
-        source='SniperRifle', length=1.62, mount=(.24, -.24, -.66, 9, 5), grip=(.02, .02, -.08, 9, 5, -22),
-        colors={'Green': 0x2d5a41, 'Black': 0x303034, 'Metal': 0x87898c, 'Barrel': 0x909296, 'Trigger': 0x55555b,
-                'Magazine': 0x5c5d63, 'BulletYellow': 0xd9a336, 'BulletOrange': 0xb8683c},
-        fire=[('FireWOBullet', .06, .37, 0, FIRE)],
-        reload=[('Reload', 0, .42, .20, .85), ('Reload', .48, .90, 1.0, 1.75)],
-        sounds=dict(fire='sniper', draw='rifle')),
+        source='marksman', credit='8sianDude, CC BY 4.0', cells=[([3], 1024), ([1, 0], 512), ([2], 512)],
+        marks=[(692, 308, 823, 334), (702, 374, 829, 396), (700, 561, 805, 579), (638, 613, 692, 625),
+               (1907, 6, 1932, 35), (1625, 52, 1643, 107)],
+        parts=dict(Magazine=['magazine'], Bolt=['bolt'], Scope=['own_scope']), irons=[], stock='Bolt',
+        muzzle=(0, .0415, -.840), optic=((0, .064, -.168), 1.4, 'Body'), eye=(0, .087, -.050),
+        mount=(.140, -.165, -.32, 8, 4), grip=(-.030, .035, -.02, 12, 12, -20),
+        reload=dict(kind='bolt', drop=(0, -.20, 0), axis=(0, .0415), travel=.075), kick=(.030, 3.4)),
+}
+
+# name: the node whose centre the eye looks through
+ATTACHMENTS = {
+    'suppressor': None, 'compensator': None,
+    'red_dot': 'red_dot_glass', 'holo': 'holo_glass', 'prism_3x': 'prism_3x_glass',
 }
 
 # Android resource name: file in fc-weapons' sounds folder. Copied without changes.
@@ -94,305 +117,311 @@ CUES = {
 }
 
 
-def matrix(q):
-    x, y, z, w = q
-    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+def curve(times, *keys):
+    """Values that ease between (time, value) keys and hold outside them."""
+    at = np.array([k[0] for k in keys], float)
+    value = np.array([np.atleast_1d(k[1]) for k in keys], float)
+    out = []
+    for t in times:
+        i = int(np.clip(np.searchsorted(at, t, 'right') - 1, 0, len(at) - 2))
+        u = np.clip((t - at[i]) / (at[i + 1] - at[i]), 0, 1)
+        out.append(value[i] + (value[i + 1] - value[i]) * u * u * (3 - 2 * u))
+    return np.array(out)
 
 
-def quaternion(m):
-    """Unit quaternion of a rotation matrix, from the eigenvector form, which has no special cases."""
-    k = np.array([[m[0, 0] - m[1, 1] - m[2, 2], m[1, 0] + m[0, 1], m[2, 0] + m[0, 2], m[2, 1] - m[1, 2]],
-                  [m[1, 0] + m[0, 1], m[1, 1] - m[0, 0] - m[2, 2], m[2, 1] + m[1, 2], m[0, 2] - m[2, 0]],
-                  [m[2, 0] + m[0, 2], m[2, 1] + m[1, 2], m[2, 2] - m[0, 0] - m[1, 1], m[1, 0] - m[0, 1]],
-                  [m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1], np.trace(m)]])
-    q = np.linalg.eigh(k)[1][:, -1]
-    return q if q[3] >= 0 else -q
+def rotations(angles, axis):
+    named = dict(yaw=0, pitch=0, roll=0)
+    return np.array([turn(**{**named, axis: float(a)}) for a in np.ravel(angles)])
 
 
-def turn(yaw, pitch, roll=0):
-    y, p, r = np.radians([yaw, pitch, roll])
-    about = lambda axis, a: matrix([*(np.array(axis) * math.sin(a / 2)), math.cos(a / 2)])
-    return about((0, 1, 0), y) @ about((1, 0, 0), p) @ about((0, 0, 1), r)
+def lathe(profile, center, sides=14):
+    """A round solid along z from (z, radius) steps."""
+    a = np.linspace(0, 2 * np.pi, sides, endpoint=False)
+    ring = np.stack([np.cos(a), np.sin(a), 0 * a], 1)
+    position, normal, index = [], [], []
+    for (z0, r0), (z1, r1) in zip(profile, profile[1:]):
+        slope = np.array([z1 - z0, r0 - r1]) / (math.hypot(z1 - z0, r0 - r1) or 1)
+        n = ring * slope[0] + np.array([0, 0, slope[1]])
+        start = 2 * sides * (len(position) // 2)
+        position += [ring * r0 + (0, 0, z0), ring * r1 + (0, 0, z1)]
+        normal += [n, n]
+        for k in range(sides):
+            m = (k + 1) % sides
+            index += [(start + k, start + m, start + sides + m), (start + k, start + sides + m, start + sides + k)]
+    return np.concatenate(position) + center, np.concatenate(normal), None, np.array(index)
 
 
-def slerp(a, b, u):
-    if a @ b < 0:
-        b = -b
-    angle = math.acos(min(1, a @ b))
-    q = a + (b - a) * u if angle < 1e-3 else (math.sin((1 - u) * angle) * a + math.sin(u * angle) * b)
-    return q / np.linalg.norm(q)
+def flat(material):
+    base = material.get('pbrMetallicRoughness', {})
+    fields = dict(pbrMetallicRoughness=dict(
+        baseColorFactor=[round(v, 4) for v in base.get('baseColorFactor', (1, 1, 1, 1))[:3]] + [1],
+        metallicFactor=round(base.get('metallicFactor', 1), 3), roughnessFactor=round(base.get('roughnessFactor', 1), 3)))
+    if material.get('emissiveFactor') and 'emissiveTexture' not in material:
+        fields['emissiveFactor'] = material['emissiveFactor']
+    return fields
 
 
-class Source:
-    """Reads a converted model and evaluates its rigid parts at any time of any clip."""
-
-    def __init__(self, path):
-        raw = path.read_bytes()
-        size = struct.unpack('<I', raw[12:16])[0]
-        self.doc, self.data = json.loads(raw[20:20 + size]), raw[28 + size:]
-        self.nodes = self.doc['nodes']
-        self.parent = {c: i for i, n in enumerate(self.nodes) for c in n.get('children', [])}
-        self.clips = {a['name'].split('|')[-1]: a for a in self.doc['animations'] if a['samplers']}
-        holder = next(n for n in self.nodes if 'mesh' in n)
-        skin = self.doc['skins'][holder.get('skin', 0)]
-        self.joints = skin['joints']
-        self.inverse = self.read(skin['inverseBindMatrices']).reshape(-1, 4, 4).transpose(0, 2, 1)
-        self.names = [self.nodes[i]['name'] for i in self.joints]
-        self.triangles = {}  # part name: list of (corner positions, material name)
-        for primitive in self.doc['meshes'][holder['mesh']]['primitives']:
-            at = primitive['attributes']
-            position, weight = self.read(at['POSITION']), self.read(at['WEIGHTS_0'])
-            joint, material = self.read(at['JOINTS_0']), self.doc['materials'][primitive['material']]['name']
-            for face in self.read(primitive['indices']).reshape(-1, 3):
-                used = {self.names[j] for v in face for j, w in zip(joint[v], weight[v]) if w > .01}
-                moving = used - {'Control'}
-                if len(moving) > 1:
-                    raise ValueError(f'{path.name}: a triangle spans {sorted(moving)}')
-                self.triangles.setdefault(next(iter(moving), 'Control'), []).append((position[face], material))
-
-    def read(self, index):
-        a = self.doc['accessors'][index]
-        v = self.doc['bufferViews'][a['bufferView']]
-        kind = {5126: '<f4', 5123: '<u2', 5125: '<u4', 5121: 'u1'}[a['componentType']]
-        width = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}[a['type']]
-        start = v.get('byteOffset', 0) + a.get('byteOffset', 0)
-        return np.frombuffer(self.data, kind, a['count'] * width, start).reshape(a['count'], width).astype(
-            'i8' if kind != '<f4' else 'f8')
-
-    def joints_at(self, clip, time):
-        moved = {}
-        for channel in (self.clips[clip]['channels'] if clip else []):
-            sampler = self.clips[clip]['samplers'][channel['sampler']]
-            key, value = self.read(sampler['input'])[:, 0], self.read(sampler['output'])
-            i = int(np.clip(np.searchsorted(key, time) - 1, 0, max(0, len(key) - 2)))
-            n = min(i + 1, len(key) - 1)
-            u = float(np.clip((time - key[i]) / max(1e-9, key[n] - key[i]), 0, 1))
-            target = channel['target']
-            moved[target['node'], target['path']] = slerp(value[i], value[n], u) if target['path'] == 'rotation' \
-                else value[i] + (value[n] - value[i]) * u
-
-        def world(i):
-            node, m = self.nodes[i], np.eye(4)
-            get = lambda path, default: moved.get((i, path), np.array(node.get(path, default), float))
-            m[:3, :3] = matrix(get('rotation', [0, 0, 0, 1])) * get('scale', [1, 1, 1])
-            m[:3, 3] = get('translation', [0, 0, 0])
-            return world(self.parent[i]) @ m if i in self.parent else m
-
-        return {name: world(j) @ inv for name, j, inv in zip(self.names, self.joints, self.inverse)}
-
-    def part_at(self, part, clip, time):
-        # The author weighted moving parts equally to the body and their own bone, so use the same average.
-        joints = self.joints_at(clip, time)
-        return (joints['Control'] + joints[part]) / 2
+def pieces(model, out, names, place, painted):
+    for name in names:
+        for position, normal, uv, index, number in model.primitives(name):
+            if number in place:
+                x, w, h = place[number]
+                yield position, normal, uv.clip(0, 1) * (w, h) + (x, 0), index, painted
+            else:
+                yield position, normal, None, index, out.material(**flat(model.doc['materials'][number]))
 
 
-def rigid(m):
-    u, s, v = np.linalg.svd(m[:3, :3])
-    r = u @ np.diag([1, 1, np.sign(np.linalg.det(u @ v))]) @ v
-    return r, m[:3, 3], s.mean()
+def plain(image, box):
+    """Fills a box with a blend between the pixels on its two long sides."""
+    left, top, right, bottom = box
+    if right - left < bottom - top:
+        return plain(image.transpose(1, 0, 2), (top, left, bottom, right))
+    before, after = image[top - 3:top, left:right].mean(0), image[bottom:bottom + 3, left:right].mean(0)
+    t = (np.arange(bottom - top) + .5)[:, None, None] / (bottom - top)
+    image[top:bottom, left:right] = before + (after - before) * t
 
 
-def smooth(t, start, end):
-    u = min(1, max(0, (t - start) / (end - start)))
-    return u * u * (3 - 2 * u)
+def textured(model, out, cells, marks=()):
+    color, normal, surface, place = sheet(model, cells)
+    for box in marks:
+        for image in (color, normal, surface):
+            plain(image, box)
+    material = out.material(name='Paint', normalTexture=out.texture(jpeg(normal, 90)),
+                            occlusionTexture=(packed := out.texture(jpeg(surface, 85))),
+                            pbrMetallicRoughness=dict(baseColorTexture=out.texture(jpeg(color)),
+                                                      metallicRoughnessTexture=packed))
+    return place, material
 
 
-class Writer:
-    def __init__(self):
-        self.data, self.views, self.access = bytearray(), [], []
+def build(name, gun, folder):
+    model, out = Model(folder / f'models/{gun["source"]}.glb'), Writer()
+    place, painted = textured(model, out, gun['cells'], gun.get('marks', ()))
+    drawn = [n['name'] for i, n in enumerate(model.doc['nodes']) if 'mesh' in n and i in model.world]
+    parts = {**gun['parts'], **({'Irons': gun['irons']} if gun['irons'] else {})}
+    parts = {'Body': [n for n in drawn if not any(n in p for p in parts.values())], **parts}
+    nodes = {}
 
-    def add(self, values, kind, shape, bounds=False, normalized=False):
-        array = np.asarray(values, kind)
-        self.data.extend(b'\0' * (-len(self.data) % 4))
-        self.views.append(dict(buffer=0, byteOffset=len(self.data), byteLength=array.nbytes))
-        self.data.extend(array.tobytes())
-        a = dict(bufferView=len(self.views) - 1, count=len(array), type=shape,
-                 componentType={'<f4': 5126, '<u2': 5123, 'u1': 5121}[kind])
-        if normalized:
-            a['normalized'] = True
-        if bounds:
-            flat = array.reshape(len(array), -1)
-            a.update(min=flat.min(0).tolist(), max=flat.max(0).tolist())
-        self.access.append(a)
-        return len(self.access) - 1
+    def part(title, shapes, hidden=False):
+        points = np.concatenate([s[0] for s in shapes])
+        center = (points.min(0) + points.max(0)) / 2
+        shapes = [(s[0] - center, *s[1:]) for s in shapes]
+        nodes[title] = (out.node(name=title, mesh=out.mesh(shapes), translation=center.round(5).tolist(),
+                                 **(dict(scale=[0, 0, 0]) if hidden else {})), center, hidden)
 
+    shapes = {title: list(pieces(model, out, names, place, painted)) for title, names in parts.items()}
+    steel = dict(pbrMetallicRoughness=dict(baseColorFactor=[.55, .55, .57, 1], metallicFactor=1, roughnessFactor=.28))
+    if 'stock' in gun:
+        # The source cut this part out with a box that also caught some of the green stock. Give that back to the body.
+        color = np.asarray(model.image(model.doc['materials'][gun['cells'][0][0][0]]['pbrMetallicRoughness']['baseColorTexture']), float)
+        kept = []
+        for (position, normal, uv, index, material), (_, _, raw, _, _) in zip(
+                shapes[gun['stock']], [p for n in parts[gun['stock']] for p in model.primitives(n)]):
+            at = (raw[index].mean(1) * color.shape[0]).astype(int).clip(0, color.shape[0] - 1)
+            red_, green, blue = color[at[:, 1], at[:, 0]].T
+            stock = green > 1.25 * blue
+            shapes['Body'].append((position, normal, uv, index[stock], material))
+            kept.append((position, normal, uv, index[~stock], material))
+        axis = (*gun['reload']['axis'], 0)
+        shapes[gun['stock']] = kept + [(*lathe([(-.20, 0), (-.20, .0075), (-.09, .0075)], axis, 16), out.material(**steel))]
+    for title, group in shapes.items():
+        part(title, group)
+    brass = dict(pbrMetallicRoughness=dict(baseColorFactor=[.80, .55, .22, 1], metallicFactor=1, roughnessFactor=.32))
+    red = dict(pbrMetallicRoughness=dict(baseColorFactor=[.55, .03, .02, 1], metallicFactor=0, roughnessFactor=.5))
+    copper = dict(pbrMetallicRoughness=dict(baseColorFactor=[.72, .33, .17, 1], metallicFactor=1, roughnessFactor=.35))
+    kind = gun['reload']['kind']
+    if kind == 'shells':
+        port = np.array(gun['reload']['port'])
+        part('Shell', [(*lathe([(-.034, 0), (-.034, .0095), (.018, .0095)], port), out.material(**red)),
+                       (*lathe([(.018, .0098), (.034, .0098), (.034, 0)], port), out.material(**brass))], hidden=True)
+    if kind == 'cylinder':
+        middle = nodes['Cylinder'][1]
+        ring = [middle + (.0105 * math.cos(a), .0105 * math.sin(a), 0) for a in np.arange(6) * math.pi / 3]
+        part('Rounds', [(*lathe(p, c, 10), out.material(**m)) for c in ring for p, m in (
+            ([(-.012, .0042), (.021, .0042), (.021, .0052), (.0235, .0052), (.0235, 0)], brass),
+            ([(-.021, 0), (-.018, .003), (-.012, .0041)], copper))], hidden=True)
 
-def build(name, gun, source):
-    out = Writer()
-    parts = ['Control'] + sorted(set(source.triangles) - {'Control'})
-    rest = {p: source.part_at(p, None, 0) for p in parts}
-    base = turn(gun.get('yaw', 0), 0)
-    corners = {p: np.concatenate([t for t, _ in source.triangles[p]]) @ (base @ rest[p][:3, :3]).T +
-               base @ rest[p][:3, 3] for p in parts}
-    body = corners['Control']
-    scale = gun['length'] / np.ptp(body[:, 2])
-    origin = (corners['Trigger'].min(0) + corners['Trigger'].max(0)) / 2
-    corners = {p: (c - origin) * scale for p, c in corners.items()}
-    center = {p: (c.min(0) + c.max(0)) / 2 for p, c in corners.items()}
-    nodes, meshes = [], []
+    def anchor(title, carrier, position, size=1):
+        node = out.node(name=title, translation=(np.array(position) - nodes[carrier][1]).round(5).tolist(),
+                        scale=[size] * 3)
+        out.doc['nodes'][nodes[carrier][0]].setdefault('children', []).append(node)
 
-    sun = np.array([-.35, .85, .40]) / np.linalg.norm([-.35, .85, .40])
-    for p in parts:
-        shape = corners[p].reshape(-1, 3, 3)
-        normal = np.cross(shape[:, 1] - shape[:, 0], shape[:, 2] - shape[:, 0])
-        normal /= np.linalg.norm(normal, axis=1, keepdims=True) + 1e-12
-        light = .42 + .16 * normal[:, 1] + .50 * np.clip(normal @ sun, 0, None)
-        rgb = np.array([[(gun['colors'][m] >> k & 255) / 255 for k in (16, 8, 0)] for _, m in source.triangles[p]])
-        # The app draws without post-processing, so the stored values go to the screen as they are.
-        color = np.clip(rgb ** 2.2 * light[:, None], 0, 1).repeat(3, 0) ** (1 / 2.2)
-        vertex = np.c_[(shape.reshape(-1, 3) - center[p]).round(5), (color * 65535).round()]
-        unique, index = np.unique(vertex, axis=0, return_inverse=True)
-        alpha = np.full((len(unique), 1), 65535)
-        meshes.append(dict(primitives=[dict(material=0, indices=out.add(index.reshape(-1), '<u2', 'SCALAR'), attributes=dict(
-            POSITION=out.add(unique[:, :3], '<f4', 'VEC3', bounds=True),
-            COLOR_0=out.add(np.c_[unique[:, 3:], alpha], '<u2', 'VEC4', normalized=True)))]))
-        node = dict(name=p, mesh=len(meshes) - 1, translation=center[p].tolist())
-        if p in gun.get('hide', {}) and p not in gun.get('visible', []):
-            node['scale'] = [0, 0, 0]
-        nodes.append(node)
-
-    def pose(part, clip, time):
-        """Position and rotation of a part in the finished model's space."""
-        now, was = source.part_at(part, clip, time), rest[part]
-        r0, t0, s0 = rigid(was)
-        r1, t1, _ = rigid(now)
-        r = base @ r1 @ r0.T @ base.T
-        t = ((base @ t1 - origin) - r @ (base @ t0 - origin)) * scale
-        return r @ center[part] + t, quaternion(r)
-
-    def track(segments, time):
-        """Source clip and time to show, holding between segments and resting outside them."""
-        shown = (None, 0)
-        for clip, a, b, start, end in segments:
-            if time >= start:
-                shown = (clip, a + (b - a) * min(1, (time - start) / (end - start)))
-        last = segments[-1]
-        return (None, 0) if time > last[4] and last[2] >= source_end(last[0]) - .01 else shown
-
-    def source_end(clip):
-        return max(source.read(s['input'])[-1, 0] for s in source.clips[clip]['samplers'])
-
-    pivot = len(nodes)
-    nodes += [dict(name='Pivot', children=list(range(pivot))),
-              dict(name='Mount', children=[pivot], translation=list(gun['mount'][:3]),
-                   rotation=quaternion(turn(*gun['mount'][3:])).tolist())]
-    animations = []
-
-    def clip(title, times, channels):
-        shared = out.add(times, '<f4', 'SCALAR', bounds=True)
-        sampler, channel = [], []
-        for node, path, values in channels:
-            sampler.append(dict(input=shared, output=out.add(values, '<f4', 'VEC4' if path == 'rotation' else 'VEC3')))
-            channel.append(dict(sampler=len(sampler) - 1, target=dict(node=node, path=path)))
-        animations.append(dict(name=title, samplers=sampler, channels=channel))
+    anchor('Muzzle', 'Body', gun['muzzle'])
+    position, size, carrier = gun['optic']
+    anchor('Optic', carrier, position, size)
+    anchor('Eye', 'Body', gun.get('eye') or model.point('sight_rear'))
+    pivot = out.node(name='Pivot', children=[n for n, _, _ in nodes.values()])
+    x, y, z, yaw, pitch = gun['mount']
+    mount = out.node(name='Mount', children=[pivot], translation=[x, y, z], rotation=turn(yaw, pitch).tolist())
 
     # Idle moves the whole gun slightly and returns every part to rest, which also cancels an interrupted clip.
-    x, y, z = gun['mount'][:3]
-    still = [(pivot + 1, 'translation', [(x, y, z), (x, y + .006, z), (x, y, z)]),
+    still = [(mount, 'translation', [(x, y, z), (x, y + .0025, z), (x, y, z)]),
              (pivot, 'translation', [(0, 0, 0)] * 3), (pivot, 'rotation', [(0, 0, 0, 1)] * 3)]
-    for i, p in enumerate(parts):
-        still += [(i, 'translation', [center[p]] * 3), (i, 'rotation', [(0, 0, 0, 1)] * 3),
-                  (i, 'scale', [nodes[i].get('scale', (1, 1, 1))] * 3)]
-    clip('Idle', [0, 1, 2], still)
+    for title, (node, center, hidden) in nodes.items():
+        if title not in ('Body', 'Irons', 'Scope'):
+            still += [(node, 'translation', [center] * 3), (node, 'rotation', [(0, 0, 0, 1)] * 3),
+                      (node, 'scale', [(0, 0, 0) if hidden else (1, 1, 1)] * 3)]
+    out.clip('Idle', [0, 1, 2], still)
 
-    def sampled(title, length, segments, reload):
-        times = np.linspace(0, length, round(length * (RATE if reload else 60)) + 1)
+    def moved(title, offsets, turns=None, about=None):
+        """Channels for a part. A turn may pivot around a point other than the part's centre."""
+        node, center, _ = nodes[title]
+        offsets = center + np.array(offsets)
         channels = []
-        for i, p in enumerate(parts):
-            path = [pose(p, *track(segments, t)) for t in times]
-            position, rotation = np.array([v[0] for v in path]), np.array([v[1] for v in path])
-            for k in range(1, len(rotation)):
-                if rotation[k] @ rotation[k - 1] < 0:
-                    rotation[k] = -rotation[k]
-            if reload:
-                window = gun.get('hide', {}).get(p)
-                entries = [e for e in gun.get('enter', []) if e[0] == p]
-                for k, t in enumerate(times):
-                    for n, (_, start, end, offset) in enumerate(entries):
-                        after = entries[n + 1][1] if n + 1 < len(entries) else math.inf
-                        if (start if n else -1) <= t < after:
-                            position[k] = position[k] + np.array(offset) * (1 - smooth(t, start, end))
-                if entries and not window:
-                    window = (entries[0][1], length)
-                if window:
-                    channels.append((i, 'scale', [(1, 1, 1) if window[0] <= t < window[1] or
-                                                  (t >= length and p in gun.get('visible', [])) or
-                                                  (t >= length and p not in gun.get('hide', {})) else (0, 0, 0)
-                                                  for t in times]))
-            if np.ptp(position, axis=0).max() > 1e-5:
-                channels.append((i, 'translation', position))
-            if np.ptp(rotation, axis=0).max() > 1e-5:
-                channels.append((i, 'rotation', rotation))
-        if reload:
-            hold = [smooth(t, .18, .42) * (1 - smooth(t, 1.72, 2)) for t in times]
-            g = np.array(gun['grip'], float)
-            channels += [(pivot, 'translation', [g[:3] * h for h in hold]),
-                         (pivot, 'rotation', [quaternion(turn(*(g[3:] * h))) for h in hold])]
-        else:
-            # The author's recoil turns the gun. Add a short push toward the player.
-            push = [max(0, math.sin(math.pi * (t / length) ** .45)) for t in times]
-            channels.append((pivot, 'translation', [(0, 0, .035 * k) for k in push]))
-        clip(title, times, channels)
+        if turns is not None:
+            if about is not None:
+                arm = center - np.array(about)
+                offsets = offsets - arm + np.array([matrix(q) @ arm for q in turns])
+            channels.append((node, 'rotation', turns))
+        return channels + [(node, 'translation', offsets)]
 
-    sampled('Fire', FIRE, gun['fire'], False)
-    sampled('Reload', RELOAD, gun['reload'], True)
+    def shown(title, times, *windows):
+        return nodes[title][0], 'scale', [(1, 1, 1) if any(a <= t < b for a, b in windows) else (0, 0, 0) for t in times]
 
-    doc = dict(asset=dict(version='2.0', generator='import_guns.py', copyright='CC0 1.0, Quaternius'),
-               scene=0, scenes=[dict(nodes=[pivot + 1])], nodes=nodes, meshes=meshes,
-               extensionsUsed=['KHR_materials_unlit'],
-               materials=[dict(doubleSided=True, extensions=dict(KHR_materials_unlit={}))],
-               buffers=[dict(byteLength=len(out.data))], bufferViews=out.views, accessors=out.access,
-               animations=animations)
-    head = json.dumps(doc, separators=(',', ':')).encode()
-    head += b' ' * (-len(head) % 4)
-    out.data.extend(b'\0' * (-len(out.data) % 4))
-    target = MAIN / 'assets/guns' / f'{name}.glb'
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(struct.pack('<4sIII4s', b'glTF', 2, 28 + len(head) + len(out.data), len(head), b'JSON') + head +
-                       struct.pack('<I4s', len(out.data), b'BIN\0') + out.data)
-    print(f'{target.name}: {sum(map(len, source.triangles.values()))} triangles, {len(parts)} parts, '
-          f'{target.stat().st_size} bytes')
+    # Fire: a short push toward the player and a lift, with the action cycling once.
+    t = np.linspace(0, FIRE, 12)
+    back, lift = gun['kick']
+    push = curve(t, (0, 0), (.035, 1), (.11, .25), (FIRE, 0))
+    fire = [(pivot, 'translation', push * (0, back * .18, back)), (pivot, 'rotation', rotations(push * lift, 'pitch'))]
+    cycle = curve(t, (0, 0), (.045, 1), (.13, 0), (FIRE, 0))
+    reload = gun['reload']
+    if kind == 'magazine':
+        fire += moved(reload.get('part', 'Bolt'), cycle * reload['bolt'])
+    if kind == 'shells':
+        fire += moved('Pump', cycle * (0, 0, .070))
+    if kind == 'cylinder':
+        fire += moved('Cylinder', cycle * 0, rotations(curve(t, (0, 0), (.12, 60), (FIRE, 60)), 'roll'))
+    if 'Hammer' in nodes:
+        fire += moved('Hammer', cycle * 0, rotations(cycle * -28, 'pitch'))
+    out.clip('Fire', t, fire)
+
+    t = np.round(np.arange(0, RELOAD + 1e-6, 1 / 30), 4)
+    lifted = curve(t, (.04, 0), (.30, 1), (1.72, 1), (RELOAD, 0))
+    g = np.array(gun['grip'], float)
+    bumps = sum(curve(t, (a, 0), (a + .05, 1), (a + .17, 0)) for a in ((1.12, 1.60) if kind != 'shells' else (.46, .80, 1.14)))
+    clip = [(pivot, 'translation', lifted * g[:3] + bumps * (0, .006, .003)),
+            (pivot, 'rotation', np.array([turn(*(g[3:] * float(h) + (0, 1.6 * float(b), 0))) for h, b in zip(lifted[:, 0], bumps[:, 0])]))]
+    if kind in ('magazine', 'bolt'):
+        drop = curve(t, (.24, 0), (.56, 1), (.78, 1), (1.14, 0)) ** 1.15
+        tilt = curve(t, (.22, 0), (.42, 1), (.96, 1), (1.14, 0)) * reload.get('tilt', 0)
+        node, center, _ = nodes['Magazine']
+        top = center + (0, .05, -.03)
+        clip += moved('Magazine', drop * reload['drop'], rotations(tilt, 'pitch'), top)
+        clip.append(shown('Magazine', t, (0, .58), (.76, 9)))
+    if kind == 'magazine':
+        clip += moved(reload.get('part', 'Bolt'), curve(t, (1.36, 0), (1.47, 1), (1.56, 1), (1.62, 0)) * reload['bolt'])
+    if kind == 'bolt':
+        axis = np.array([*reload['axis'], 0])
+        lift = curve(t, (.10, 0), (.20, 62), (1.50, 62), (1.62, 0))
+        pull = curve(t, (.18, 0), (.32, 1), (1.30, 1), (1.46, 0))
+        clip += moved('Bolt', pull * (0, 0, reload['travel']), rotations(lift, 'roll'), axis + nodes['Bolt'][1] * (0, 0, 1))
+    if kind == 'shells':
+        offset, visible = np.zeros((len(t), 3)), []
+        for start in (.30, .64, .98):
+            on = (t >= start - 1e-6) & (t < start + .30)
+            offset[on] = curve(t, (start, (.03, -.16, .05)), (start + .20, (0, -.012, .02)), (start + .29, (0, .012, -.05)))[on]
+            visible.append((start, start + .28))
+        clip += moved('Shell', offset) + [shown('Shell', t, *visible)]
+        clip += moved('Pump', curve(t, (1.38, 0), (1.48, 1), (1.56, 1), (1.66, 0)) * (0, 0, .075))
+    if kind == 'cylinder':
+        swing = curve(t, (.22, 0), (.38, 1), (1.46, 1), (1.60, 0)) * (-.036, -.010, 0)
+        clip += moved('Cylinder', swing, rotations(curve(t, (.22, 0), (.60, 90), (1.46, 90), (1.62, 360)), 'roll'))
+        enter = curve(t, (.70, (.0, .03, .13)), (.98, (0, 0, .05)), (1.10, (0, 0, 0)))
+        clip += moved('Rounds', swing + enter) + [shown('Rounds', t, (.70, 1.60))]
+    out.clip('Reload', t, clip)
+
+    darken(out, gun.get('tone', 1))
+    target = MAIN / f'assets/guns/{name}.glb'
+    out.save(target, mount, gun['credit'])
+    print(f'{target.name}: {sum(out.doc["accessors"][p["indices"]]["count"] for m in out.doc["meshes"] for p in m["primitives"]) // 3} '
+          f'triangles, {target.stat().st_size // 1024} KB')
 
 
-def sounds(checkout):
+def darken(out, tone):
+    """Darkens the textured surface. The app takes this tone away again when it paints a skin."""
+    for material in out.doc['materials']:
+        if material.get('name') == 'Paint' and tone != 1:
+            material['pbrMetallicRoughness']['baseColorFactor'] = [tone, tone, tone, 1]
+
+
+def attachment(name, glass, folder):
+    model, out = Model(folder / f'attachments/{name}.glb'), Writer()
+    names = [m['name'] for m in model.doc['materials']]
+    main = next(i for i, m in enumerate(model.doc['materials'])
+                if 'baseColorTexture' in m.get('pbrMetallicRoughness', {}))
+    place, painted = textured(model, out, [([main], 512)])
+    lens = dict(pbrMetallicRoughness=dict(baseColorFactor=[.015, .04, .06, 1], metallicFactor=.2, roughnessFactor=.06))
+    shapes = []
+    for i in model.world:
+        if 'mesh' not in model.doc['nodes'][i]:
+            continue
+        for piece, (*_, number) in zip(pieces(model, out, [model.doc['nodes'][i]['name']], place, painted),
+                                       model.primitives(model.doc['nodes'][i]['name'])):
+            if names[number] == 'lens_glass':
+                # The open sights stay clear. The 3x sight's lens is dark until the scope view replaces it.
+                if name != 'prism_3x':
+                    continue
+                piece = (*piece[:4], out.material(**lens))
+            shapes.append(piece)
+    children = [out.node(name='Part', mesh=out.mesh(shapes))]
+    if glass:
+        points = np.concatenate([p[0] for p in model.primitives(glass)])
+        children.append(out.node(name='Eye', translation=((points.min(0) + points.max(0)) / 2).round(5).tolist()))
+    root = out.node(name='Attachment', children=children)
+    darken(out, .20)  # The sources are bare steel. Black parts suit every gun and skin.
+    target = MAIN / f'assets/attachments/{name}.glb'
+    out.save(target, root, 'fc-weapons, CC0 1.0')
+    print(f'{target.name}: {target.stat().st_size // 1024} KB')
+
+
+def sounds(folder):
     import soundfile
-    commit = subprocess.check_output(['git', '-C', checkout, 'rev-parse', 'HEAD'], text=True).strip()
-    if commit != SOUNDS_COMMIT:
-        raise ValueError(f'Expected fc-weapons {SOUNDS_COMMIT}, found {commit}')
-    root, raw = checkout / 'addons/fc_weapons/assets/sounds', MAIN / 'res/raw'
+    root, raw = folder / 'sounds', MAIN / 'res/raw'
     for name, path in CUES.items():
         shutil.copyfile(root / f'{path}.ogg', raw / f'{name}.ogg')
-    for name, gun in GUNS.items():
-        layers = []
-        for layer, gain in (('attack_0', 1), ('body_0', 1), ('tail_outdoor_0', .7)):
-            wave, rate = soundfile.read(root / gun['sounds']['fire'] / f'{layer}.ogg', always_2d=True)
-            layers.append(wave.mean(1) * gain)
-        mix = np.zeros(int(rate * .55))
-        for wave in layers:
-            mix[:len(wave)] += wave[:len(mix)]
-        fade = int(rate * .2)
+
+    def mixed(gun, length, *layers):
+        mix, rate = None, None
+        for layer, gain in layers:
+            wave, rate = soundfile.read(root / gun / f'{layer}.ogg', always_2d=True)
+            mix = np.zeros(int(rate * length)) if mix is None else mix
+            wave = wave.mean(1)[:len(mix)]
+            mix[:len(wave)] += wave * gain
+        fade = int(rate * length * .4)
         mix[-fade:] *= np.linspace(1, 0, fade) ** 2
+        return mix, rate
+
+    def write(name, mix, rate, peak):
         # One mixed file per shot keeps rapid fire within SoundPool's stream limit.
-        soundfile.write(raw / f'fire_{name}.ogg', (mix * (.89 / np.abs(mix).max())).astype('f4'), rate,
+        soundfile.write(raw / f'fire_{name}.ogg', (mix * (peak / np.abs(mix).max())).astype('f4'), rate,
                         format='OGG', subtype='VORBIS')
+
+    for name in ('smg', 'pistol', 'revolver', 'rifle', 'shotgun', 'sniper'):
+        write(name, *mixed(name, .55, ('attack_0', 1), ('body_0', 1), ('tail_outdoor_0', .7)), .89)
+    # A silencer removes the crack: keep the low part of a pistol shot and the sound of its slide.
+    shot, rate = mixed('pistol', .30, ('attack_0', .8), ('body_0', 1))
+    spectrum, pitch = np.fft.rfft(shot), np.fft.rfftfreq(len(shot), 1 / rate)
+    shot = np.fft.irfft(spectrum / (1 + (pitch / 1100) ** 4), len(shot))
+    shot /= np.abs(shot).max()
+    slide, _ = soundfile.read(root / 'handling/pistol/cue_rack_fwd_0.ogg', always_2d=True)
+    slide = slide.mean(1)[:len(shot) // 2]
+    shot[len(shot) // 8:len(shot) // 8 + len(slide)] += slide * .30 / np.abs(slide).max()
+    write('silenced', shot, rate, .55)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--pack', type=Path, required=True)
-    parser.add_argument('--fbx2gltf', type=Path, required=True)
-    parser.add_argument('--sounds', type=Path, help='checkout of fc-weapons at the pinned commit')
+    parser.add_argument('--source', type=Path, required=True, help="fc-weapons' addons/fc_weapons/assets folder")
+    parser.add_argument('--only', nargs='*', help='names of guns and attachments')
+    parser.add_argument('--sounds', action='store_true', help='also rebuild the sounds')
     args = parser.parse_args()
-    if hashlib.sha256(args.pack.read_bytes()).hexdigest() != PACK_SHA256:
-        raise SystemExit('Unexpected gun pack checksum')
-    with tempfile.TemporaryDirectory() as work, ZipFile(args.pack) as archive:
-        for gun_name, spec in GUNS.items():
-            fbx, glb = Path(work) / f'{gun_name}.fbx', Path(work) / f'{gun_name}.glb'
-            fbx.write_bytes(archive.read(f'FPS Pack/FBX/{spec["source"]}.fbx'))
-            subprocess.run([args.fbx2gltf.resolve(), '-b', '-i', fbx, '-o', glb.with_suffix('')], check=True,
-                           stdout=subprocess.DEVNULL)
-            build(gun_name, spec, Source(glb))
+    for path, digest in SOURCES.items():
+        if hashlib.sha256((args.source / path).read_bytes()).hexdigest() != digest:
+            raise SystemExit(f'{path} differs from fc-weapons {COMMIT}')
+    for gun_name, spec in GUNS.items():
+        if not args.only or gun_name in args.only:
+            build(gun_name, spec, args.source)
+    for part_name, view in ATTACHMENTS.items():
+        if not args.only or part_name in args.only:
+            attachment(part_name, view, args.source)
     if args.sounds:
-        sounds(args.sounds)
+        sounds(args.source)

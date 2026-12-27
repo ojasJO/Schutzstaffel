@@ -1,6 +1,8 @@
 # Android 15 and 16 test delivery
 
-Tested code at `bb519fb` on top of `main` at `fda909b`. Use the [two-phone guide](README.md#try-a-two-phone-duel-on-android-15-or-16) for installation and connection. Device qualification remains open. The shared project targets API 36 and retains its API 29 installation floor. This test campaign covers phones running API 35 and 36.
+This report covers the build at `bb519fb`. Its sizes, checksums and test counts belong to that build. Later changes, including the current person model, are in [DEVELOPMENT.md](DEVELOPMENT.md). The dependency notices below are current.
+
+Tested code at `bb519fb` on top of `main` at `fda909b`. Use the [two-phone guide](https://github.com/ojasJO/Schutzstaffel/blob/8ca96d8/README.md#try-a-two-phone-duel-on-android-15-or-16) for installation and connection. Device qualification remains open. The shared project targets API 36 and retains its API 29 installation floor. This test campaign covers phones running API 35 and 36.
 
 ## Packages
 
@@ -51,8 +53,8 @@ Debug lint reported 0 errors, 8 warnings and 2 hints. Warnings cover SDK version
 
 ## Dependency notices
 
-The packaged MIT notices credit [NXP](vision/src/main/assets/models/NXP-LICENSE.txt) and [Haotian Liu and Rafael A. Rivera-Soto](vision/src/main/assets/models/YOLACT-EDGE-MODEL-LICENSE.txt). See [model provenance](tools/yolact-model.md). The gun models and sounds are CC0 and are credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The [version catalog](gradle/libs.versions.toml) pins AndroidX including Compose, CameraX and DataStore, Kotlin, LiteRT, ZXing and Filament (Apache 2.0), protobuf Java Lite (BSD 3-Clause) and Bouncy Castle (Bouncy Castle Licence). Preserve upstream notices when redistributing packages. This inventory covers the main dependencies.
+The app packages the licences of [RTMDet](vision/src/main/assets/models/RTMDET-LICENSE.txt) (Apache 2.0) and [NCNN](vision/src/main/assets/models/NCNN-LICENSE.txt) (BSD 3-Clause). See [model provenance](tools/person-model.md). The guns, range, light, sounds and font are CC0, CC BY 4.0 or OFL 1.1, and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) credits them. The [version catalog](gradle/libs.versions.toml) pins AndroidX including Compose, CameraX and DataStore, Kotlin, ZXing and Filament (Apache 2.0), protobuf Java Lite (BSD 3-Clause) and Bouncy Castle (Bouncy Castle Licence). Preserve upstream notices when redistributing packages. This inventory covers the main dependencies.
 
 ## Remaining qualification
 
-Run the [physical device matrix](README.md#physical-device-checks-still-required) on the same build on both phones. Repeat startup, camera inference, rendering and network joins on a signed release after shrinking. Record median and p95 frame age, the fraction within 100 ms, thermal changes, and results per device and network. The desktop 400–488 ms measurement cannot qualify a phone. Keep group capabilities disabled pending the held-out evaluation in [PLAN.md](PLAN.md).
+Run the [physical device matrix](https://github.com/ojasJO/Schutzstaffel/blob/8ca96d8/README.md#physical-device-checks-still-required) on the same build on both phones. Repeat startup, camera inference, rendering and network joins on a signed release after shrinking. Record median and p95 frame age, the fraction within 100 ms, thermal changes, and results per device and network. The desktop 400–488 ms measurement cannot qualify a phone. Keep group capabilities disabled pending the held-out evaluation in [PLAN.md](PLAN.md).

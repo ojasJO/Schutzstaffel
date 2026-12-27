@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -62,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.cameramatch.presentation.Sight
 import dev.cameramatch.presentation.WeaponLayer
 import kotlinx.coroutines.delay
 
@@ -206,6 +209,7 @@ private data class MockMatchState(
 @Composable
 internal fun MockMatchScreen(onExit: () -> Unit) {
     var state by remember { mutableStateOf(MockMatchState()) }
+    var wantsAim by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     val settings = gameSettings(LocalContext.current)
     var reloadEnd by remember { mutableLongStateOf(0L) }
@@ -312,8 +316,8 @@ internal fun MockMatchScreen(onExit: () -> Unit) {
     }
 
     if (isLightScreen) {
-        AltRealityMenuTheme {
-            MenuBackdrop(showArchitecturalArt = false) {
+        AltRealityTheme {
+            MenuBackdrop {
                 when (state.phase) {
                     MockPhase.CONNECT -> MockConnectScreen(
                         onHost = {
@@ -393,12 +397,16 @@ internal fun MockMatchScreen(onExit: () -> Unit) {
             }
         }
     } else {
-        AltRealityHudTheme {
+        AltRealityTheme {
+            val aim = aimProgress(wantsAim, settings.loadout.sight, null, settings.reducedMotion)
             Box(Modifier.fillMaxSize()) {
-                MockCameraBackdrop(
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = 1f + (settings.loadout.sight.zoom - 1f) * aim.value
+                    scaleY = scaleX
+                }) { MockCameraBackdrop(
                     targetLocked = state.targetLocked,
                     damagePulseKey = state.damageEventId,
-                )
+                ) }
 
                 when (state.phase) {
                     MockPhase.CALIBRATION -> MockCalibrationScreen(
@@ -423,9 +431,11 @@ internal fun MockMatchScreen(onExit: () -> Unit) {
 
                     MockPhase.COUNTDOWN, MockPhase.ACTIVE -> {
                         val countdown = state.phase == MockPhase.COUNTDOWN
+                        val canAim = !countdown && !state.paused && state.health > 0 && !state.reloading
+                        LaunchedEffect(canAim) { if (!canAim) wantsAim = false }
                         if (!state.paused) WeaponLayer(
                             modifier = Modifier.fillMaxSize(),
-                            gun = settings.gun,
+                            loadout = settings.loadout,
                             mirrored = false,
                             reducedMotion = settings.reducedMotion,
                             volume = settings.volume,
@@ -435,8 +445,14 @@ internal fun MockMatchScreen(onExit: () -> Unit) {
                             damage = state.damageEventId,
                             reloadEnd = reloadEnd,
                             alive = state.health > 0,
+                            aiming = wantsAim && canAim,
                         )
                         MockRoundHud(
+                            sight = settings.loadout.sight,
+                            aim = aim,
+                            aiming = wantsAim && canAim,
+                            canAim = canAim,
+                            onAim = { wantsAim = !wantsAim },
                             health = state.health,
                             ammo = state.ammo,
                             maxAmmo = state.maxAmmo,
@@ -523,7 +539,7 @@ internal fun MockMatchScreen(onExit: () -> Unit) {
 }
 
 @Composable
-private fun MockFlowStepBar(currentStep: Int, darkSurface: Boolean) {
+private fun MockFlowStepBar(currentStep: Int) {
     val steps = listOf("Connect", "Invite", "Ready", "Calibrate")
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -544,8 +560,7 @@ private fun MockFlowStepBar(currentStep: Int, darkSurface: Boolean) {
                         .background(
                             when {
                                 active || completed -> AltPalette.ChampagneGold
-                                darkSurface -> AltPalette.WarmOffWhite.copy(alpha = 0.25f)
-                                else -> AltPalette.WarmBorder
+                                else -> AltPalette.WarmOffWhite.copy(alpha = 0.25f)
                             }
                         )
                 )
@@ -554,10 +569,8 @@ private fun MockFlowStepBar(currentStep: Int, darkSurface: Boolean) {
                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                     color = when {
-                        active && darkSurface -> AltPalette.WarmOffWhite
-                        active -> AltPalette.SoftBlack
-                        darkSurface -> AltPalette.WarmOffWhite.copy(alpha = 0.55f)
-                        else -> AltPalette.SoftInkMuted.copy(alpha = 0.68f)
+                        active -> AltPalette.WarmOffWhite
+                        else -> AltPalette.WarmOffWhite.copy(alpha = 0.55f)
                     },
                     maxLines = 1,
                 )
@@ -570,7 +583,6 @@ private fun MockFlowStepBar(currentStep: Int, darkSurface: Boolean) {
 private fun MockTopBar(
     backText: String,
     step: Int?,
-    darkSurface: Boolean,
     trailingBadge: String? = null,
     onBack: () -> Unit,
 ) {
@@ -579,22 +591,10 @@ private fun MockTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        if (darkSurface) {
-            HudPill(padding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                TextButton(
-                    onClick = onBack,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.height(32.dp),
-                ) {
-                    Text(backText, style = MaterialTheme.typography.labelMedium, color = AltPalette.WarmOffWhite)
-                }
-            }
-        } else {
-            BackLinkButton(text = backText, onClick = onBack)
-        }
+        BackLinkButton(text = backText, onClick = onBack)
 
         if (step != null) {
-            MockFlowStepBar(currentStep = step, darkSurface = darkSurface)
+            MockFlowStepBar(currentStep = step)
         } else if (trailingBadge != null) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
@@ -630,7 +630,6 @@ private fun MockConnectScreen(
         MockTopBar(
             backText = "Exit mock",
             step = 1,
-            darkSurface = false,
             onBack = onExit,
         )
 
@@ -662,7 +661,7 @@ private fun MockConnectScreen(
                             Text(
                                 "Host a room",
                                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
-                                color = AltPalette.SoftBlack,
+                                color = AltPalette.WarmOffWhite,
                                 modifier = Modifier.semantics { heading() },
                             )
                         }
@@ -720,7 +719,7 @@ private fun MockConnectScreen(
                             Text(
                                 "Join a room",
                                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
-                                color = AltPalette.SoftBlack,
+                                color = AltPalette.WarmOffWhite,
                             )
                         }
                         Text(
@@ -794,7 +793,6 @@ private fun MockLobbyScreen(
         MockTopBar(
             backText = "Leave room",
             step = if (state.p2Joined) 3 else 2,
-            darkSurface = false,
             onBack = onExit,
         )
 
@@ -823,7 +821,7 @@ private fun MockLobbyScreen(
                         Text(
                             "Lobby",
                             style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp),
-                            color = AltPalette.SoftBlack,
+                            color = AltPalette.WarmOffWhite,
                             modifier = Modifier.semantics { heading() },
                         )
                         Surface(
@@ -833,7 +831,7 @@ private fun MockLobbyScreen(
                             Text(
                                 "Code ${state.roomCode}",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = AltPalette.SoftBlack,
+                                color = AltPalette.WarmOffWhite,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
@@ -889,7 +887,7 @@ private fun MockLobbyScreen(
                                     Text(
                                         "Join request #104",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = AltPalette.SoftBlack,
+                                        color = AltPalette.WarmOffWhite,
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Button(
@@ -931,7 +929,7 @@ private fun MockLobbyScreen(
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                     modifier = Modifier.height(28.dp),
                                 ) {
-                                    Text("Simulate request", fontSize = 11.sp, color = AltPalette.SoftBlack)
+                                    Text("Simulate request", fontSize = 11.sp, color = AltPalette.WarmOffWhite)
                                 }
                             }
                         }
@@ -1006,7 +1004,7 @@ private fun MockLobbyScreen(
                         Text(
                             "Start calibration",
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (state.canStartCalibration) AltPalette.SoftBlack else AltPalette.SoftInkMuted,
+                            color = if (state.canStartCalibration) AltPalette.WarmOffWhite else AltPalette.SoftInkMuted,
                         )
                     }
                     state.startDisabledHint?.let { hint ->
@@ -1028,7 +1026,7 @@ private fun MockLobbyScreen(
 private fun MockRosterRow(label: String, badge: String?, ready: Boolean) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = AltPalette.WarmOffWhite,
+        color = AltPalette.WarmElevated,
         border = BorderStroke(1.dp, AltPalette.WarmBorder),
     ) {
         Row(
@@ -1046,7 +1044,7 @@ private fun MockRosterRow(label: String, badge: String?, ready: Boolean) {
                         .clip(CircleShape)
                         .background(if (ready) AltPalette.ChampagneGold else AltPalette.WarmBorder)
                 )
-                Text(label, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = AltPalette.SoftBlack)
+                Text(label, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = AltPalette.WarmOffWhite)
                 if (badge != null) {
                     Text(
                         badge,
@@ -1058,7 +1056,7 @@ private fun MockRosterRow(label: String, badge: String?, ready: Boolean) {
             Text(
                 if (ready) "Ready" else "Not ready",
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                color = if (ready) AltPalette.SoftBlack else AltPalette.SoftInkMuted,
+                color = if (ready) AltPalette.WarmOffWhite else AltPalette.SoftInkMuted,
             )
         }
     }
@@ -1071,8 +1069,8 @@ private fun MockPillChip(text: String, selected: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .height(30.dp)
             .clip(shape)
-            .background(if (selected) AltPalette.SoftBlack else AltPalette.WarmOffWhite)
-            .border(1.dp, if (selected) AltPalette.SoftBlack else AltPalette.WarmBorder, shape)
+            .background(if (selected) AltPalette.ChampagneGold else AltPalette.WarmElevated)
+            .border(1.dp, if (selected) AltPalette.ChampagneGold else AltPalette.WarmBorder, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
@@ -1080,7 +1078,7 @@ private fun MockPillChip(text: String, selected: Boolean, onClick: () -> Unit) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-            color = if (selected) AltPalette.WarmOffWhite else AltPalette.SoftBlack,
+            color = if (selected) AltPalette.SoftBlack else AltPalette.WarmOffWhite,
             maxLines = 1,
         )
     }
@@ -1183,7 +1181,7 @@ private fun MockCalibrationScreen(
                 modifier = Modifier.align(Alignment.BottomStart),
                 padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) {
-                MockFlowStepBar(currentStep = 4, darkSurface = true)
+                MockFlowStepBar(currentStep = 4)
             }
 
             // Right dark frosted floating calibration panel
@@ -1206,7 +1204,7 @@ private fun MockCalibrationScreen(
                         modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        if (targetLocked) "Target locked · Ready to confirm"
+                        if (targetLocked) "Player 2 is in view"
                         else "Simulate aiming at Player 2 to unlock",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (targetLocked) AltPalette.ChampagneGold else Color(0xFFC9C1B4),
@@ -1253,7 +1251,7 @@ private fun MockCalibrationScreen(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                         modifier = Modifier.fillMaxWidth().height(38.dp),
                     ) {
-                        Text("Confirm calibration", style = MaterialTheme.typography.labelLarge)
+                        Text("Scan opponent", style = MaterialTheme.typography.labelLarge)
                     }
 
                     OutlinedButton(
@@ -1273,6 +1271,11 @@ private fun MockCalibrationScreen(
 
 @Composable
 private fun MockRoundHud(
+    sight: Sight,
+    aim: State<Float>,
+    aiming: Boolean,
+    canAim: Boolean,
+    onAim: () -> Unit,
     health: Int,
     ammo: Int,
     maxAmmo: Int,
@@ -1308,40 +1311,11 @@ private fun MockRoundHud(
     }
 
     Box(Modifier.fillMaxSize()) {
-        // Minimal editorial crosshair matching RoundHud
-        Canvas(Modifier.fillMaxSize()) {
-            val lineColor = if (targetLocked) AltPalette.ChampagneGold else AltPalette.WarmOffWhite
-            val bracketColor = if (targetLocked) AltPalette.ChampagneGold else AltPalette.ChampagneGold.copy(alpha = 0.48f)
-            val width = 1.8.dp.toPx()
-            val span = 12.dp.toPx()
-            val gap = 4.5.dp.toPx()
-            drawLine(lineColor, Offset(center.x - span, center.y), Offset(center.x - gap, center.y), width, StrokeCap.Round)
-            drawLine(lineColor, Offset(center.x + gap, center.y), Offset(center.x + span, center.y), width, StrokeCap.Round)
-            drawLine(lineColor, Offset(center.x, center.y - span), Offset(center.x, center.y - gap), width, StrokeCap.Round)
-            drawLine(lineColor, Offset(center.x, center.y + gap), Offset(center.x, center.y + span), width, StrokeCap.Round)
-            drawCircle(lineColor, radius = 1.6.dp.toPx(), center = center)
-
-            val boxR = 22.dp.toPx()
-            val seg = 7.dp.toPx()
-            val bs = 1.3.dp.toPx()
-            drawLine(bracketColor, Offset(center.x - boxR, center.y - boxR), Offset(center.x - boxR + seg, center.y - boxR), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x - boxR, center.y - boxR), Offset(center.x - boxR, center.y - boxR + seg), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x + boxR, center.y - boxR), Offset(center.x + boxR - seg, center.y - boxR), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x + boxR, center.y - boxR), Offset(center.x + boxR, center.y - boxR + seg), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x - boxR, center.y + boxR), Offset(center.x - boxR + seg, center.y + boxR), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x - boxR, center.y + boxR), Offset(center.x - boxR, center.y + boxR - seg), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x + boxR, center.y + boxR), Offset(center.x + boxR - seg, center.y + boxR), bs, StrokeCap.Round)
-            drawLine(bracketColor, Offset(center.x + boxR, center.y + boxR), Offset(center.x + boxR, center.y + boxR - seg), bs, StrokeCap.Round)
-
-            if (confirmed) {
-                val hs = 10.dp.toPx()
-                val hg = 4.dp.toPx()
-                drawLine(AltPalette.ChampagneGold, Offset(center.x - hs, center.y - hs), Offset(center.x - hg, center.y - hg), 2.2.dp.toPx(), StrokeCap.Round)
-                drawLine(AltPalette.ChampagneGold, Offset(center.x + hg, center.y + hg), Offset(center.x + hs, center.y + hs), 2.2.dp.toPx(), StrokeCap.Round)
-                drawLine(AltPalette.ChampagneGold, Offset(center.x + hs, center.y - hs), Offset(center.x + hg, center.y - hg), 2.2.dp.toPx(), StrokeCap.Round)
-                drawLine(AltPalette.ChampagneGold, Offset(center.x - hg, center.y + hg), Offset(center.x - hs, center.y + hs), 2.2.dp.toPx(), StrokeCap.Round)
-            }
-        }
+        AimPicture(sight, aim, false, targetLocked, protected = false, confirmed = confirmed)
+        AimButton(
+            sight, aiming, canAim,
+            Modifier.align(Alignment.BottomStart).safeDrawingPadding().padding(start = 14.dp, bottom = 84.dp), onAim,
+        )
 
         // Countdown number overlay
         if (countdownNumber != null) {
@@ -1649,7 +1623,6 @@ private fun MockResultsScreen(
         MockTopBar(
             backText = "Exit mock",
             step = null,
-            darkSurface = false,
             trailingBadge = "${state.mode.label} · ${state.durationMinutes} min",
             onBack = onExit,
         )
@@ -1680,7 +1653,7 @@ private fun MockResultsScreen(
                         Text(
                             bannerTitle,
                             style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp),
-                            color = AltPalette.SoftBlack,
+                            color = AltPalette.WarmOffWhite,
                             modifier = Modifier.semantics { heading() },
                         )
                     }
@@ -1693,7 +1666,7 @@ private fun MockResultsScreen(
                             Text(
                                 "Team 1: $team1Score · Team 2: $team2Score",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = AltPalette.SoftBlack,
+                                color = AltPalette.WarmOffWhite,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                             )
                         }
@@ -1733,12 +1706,12 @@ private fun MockResultsScreen(
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontWeight = if (entry.slot == 1) FontWeight.SemiBold else FontWeight.Normal,
                                 ),
-                                color = AltPalette.SoftBlack,
+                                color = AltPalette.WarmOffWhite,
                                 modifier = Modifier.weight(1.9f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text("${entry.eliminations}", style = MaterialTheme.typography.bodySmall, color = AltPalette.SoftBlack, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
+                            Text("${entry.eliminations}", style = MaterialTheme.typography.bodySmall, color = AltPalette.WarmOffWhite, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
                             Text("${entry.deaths}", style = MaterialTheme.typography.bodySmall, color = AltPalette.SoftInkMuted, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
                             Text("$acc%", style = MaterialTheme.typography.bodySmall, color = AltPalette.SoftInkMuted, textAlign = TextAlign.End, modifier = Modifier.weight(0.8f))
                         }
@@ -1766,7 +1739,7 @@ private fun MockResultsScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
                         modifier = Modifier.height(40.dp),
                     ) {
-                        Text("Exit mock", style = MaterialTheme.typography.labelLarge, color = AltPalette.SoftBlack)
+                        Text("Exit mock", style = MaterialTheme.typography.labelLarge, color = AltPalette.WarmOffWhite)
                     }
                 }
             }

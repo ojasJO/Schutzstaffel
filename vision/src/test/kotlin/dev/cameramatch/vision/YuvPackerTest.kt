@@ -11,7 +11,7 @@ import org.junit.Test
 class YuvPackerTest {
     @Test
     fun kotlinPackingRespectsRotationChromaStridesAndPadding() {
-        val lookup = YolactDecoder.quantizedLookup(1f, -128)
+        val lookup = ByteArray(256) { (it - 128).toByte() }
         val packer = YuvPacker(3, lookup)
         fun plane(row: Int, stride: Int, vararg values: Int) =
             YuvPacker.Plane(ByteBuffer.wrap(values.map(Int::toByte).toByteArray()), row, stride)
@@ -28,7 +28,7 @@ class YuvPackerTest {
 
     @Test
     fun wideInputKeepsItsRowStride() {
-        val lookup = YolactDecoder.quantizedLookup(1f, -128)
+        val lookup = ByteArray(256) { (it - 128).toByte() }
         val gray = YuvPacker.Plane(ByteBuffer.wrap(ByteArray(1) { 128.toByte() }), 1, 1)
         val y = YuvPacker.Plane(ByteBuffer.wrap(byteArrayOf(16, 235.toByte())), 2, 1)
         val output = ByteBuffer.allocate(4 * 2 * 3)

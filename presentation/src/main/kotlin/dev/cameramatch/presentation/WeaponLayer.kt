@@ -19,11 +19,15 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 
-/** A screen-relative layer between CameraX and the HUD. All times are local elapsed milliseconds. */
+/**
+ * A screen-relative layer between CameraX and the HUD. All times are local elapsed milliseconds.
+ * With a [showcase], which gives a turn in degrees, the gun is shown from the side instead of in the player's hand.
+ * With a [range], the training room is drawn behind the gun and nothing below this layer is visible.
+ */
 @Composable
 fun WeaponLayer(
     modifier: Modifier,
-    gun: Gun,
+    loadout: Loadout,
     mirrored: Boolean,
     reducedMotion: Boolean,
     volume: Float,
@@ -33,10 +37,13 @@ fun WeaponLayer(
     damage: Long = 0,
     reloadEnd: Long = 0,
     alive: Boolean = true,
+    aiming: Boolean = false,
+    showcase: (() -> Float)? = null,
     range: RangeScene? = null,
     reloadDurationMs: Long = RELOAD_MS,
     strongHaptics: Boolean = false,
 ) {
+    val gun = loadout.gun
     val context = LocalContext.current
     val host = LocalView.current
     val signals = Signals(shot, hit, damage, alive)
@@ -44,8 +51,8 @@ fun WeaponLayer(
     val playback = remember { Playback(signals) }
     val currentVolume by rememberUpdatedState(volume)
     val currentEnd by rememberUpdatedState(reloadEnd)
-    DisposableEffect(context, gun) {
-        val audio = Audio(context.applicationContext, gun)
+    DisposableEffect(context, gun, loadout.fireSound) {
+        val audio = Audio(context.applicationContext, gun, loadout.fireSound)
         playback.audio = audio
         audio.play(gun.draw, currentVolume)
         onDispose {
@@ -57,12 +64,13 @@ fun WeaponLayer(
         playback.update(signals) { cue ->
             playback.audio?.play(
                 when (cue) {
-                    Cue.FIRE -> gun.fire
+                    Cue.FIRE -> loadout.fireSound
                     Cue.HIT -> R.raw.confirm
                     Cue.DAMAGE -> R.raw.impact
                     Cue.DRAW -> gun.draw
                 },
                 volume,
+                if (cue == Cue.FIRE) gun.pitch else 1f,
             )
             if (haptics) {
                 val feedback = when (cue) {
@@ -85,16 +93,18 @@ fun WeaponLayer(
         }
     }
     AndroidView(
-        factory = { Projector(it, opaque = range != null) },
+        factory = { Projector(it, showcase != null, range != null) },
         modifier = modifier,
         update = { projector ->
             projector.visibility = if (alive) View.VISIBLE else View.INVISIBLE
-            projector.gun = gun
+            projector.loadout = loadout
             projector.active = alive
             projector.left = mirrored
             projector.motion = !reducedMotion
             projector.reloadEnd = reloadEnd
             projector.reloadDurationMs = reloadDurationMs
+            projector.aiming = aiming && alive
+            projector.turn = showcase?.invoke() ?: 0f
             projector.range = range
             if (projector.shot != shot) {
                 if (projector.shot != null) projector.fired = SystemClock.elapsedRealtime()
@@ -119,7 +129,7 @@ internal class Playback(private var previous: Signals) {
     }
 }
 
-internal class Audio(context: Context, gun: Gun) {
+internal class Audio(context: Context, gun: Gun, fire: Int) {
     private val pool = SoundPool.Builder().setMaxStreams(8).setAudioAttributes(
         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
@@ -130,7 +140,7 @@ internal class Audio(context: Context, gun: Gun) {
     private val samples: Map<Int, Int>
 
     init {
-        val sounds = listOf(gun.fire, gun.draw, R.raw.confirm, R.raw.impact) + gun.reload.map { it.sample }
+        val sounds = listOf(fire, gun.draw, R.raw.confirm, R.raw.impact) + gun.reload.map { it.sample }
         samples = sounds.distinct().associateWith { pool.load(context, it, 1) }
         pool.setOnLoadCompleteListener { _, id, status ->
             if (status == 0) loaded += id
@@ -142,11 +152,11 @@ internal class Audio(context: Context, gun: Gun) {
         }
     }
 
-    fun play(sample: Int, volume: Float) {
+    fun play(sample: Int, volume: Float, rate: Float = 1f) {
         val id = samples.getValue(sample)
         if (id !in loaded) {
             if (sample == drawSample) waitingDraw = volume
-        } else if (volume > 0f) pool.play(id, volume, volume, 1, 0, 1f)
+        } else if (volume > 0f) pool.play(id, volume, volume, 1, 0, rate)
     }
 
     fun release() = pool.release()

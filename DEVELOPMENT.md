@@ -1,5 +1,21 @@
 # Development log
 
+Entries describe the project at the time they were written, newest first. Links to removed files open the last version that had them.
+
+## Guns, scope, crowds and the new home screen
+
+**Guns.** Eight guns use textured models with skins, muzzle devices and sights. Each gun keeps its own setup on the phone. A setup changes looks, sound and zoom. Damage, fire rate, magazine and reload come from `WeaponSpec` and are enforced by the room. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the sources and changes, and Settings shows the credits.
+
+**Scope.** The sight button zooms the camera itself, so the person model also sees the enlarged picture. Iron sights, the red dot and the holographic sight give 1.5x and the scope gives 3x on every gun. A phone that cannot zoom that far stops at its own limit.
+
+**Finding people.** RTMDet-Ins tiny on NCNN replaces YOLACT-Edge and YOLO26. Each mask cell belongs only to the person in front, so somebody hidden behind another person is not hit. Before a duel each player scans the opponent, and a round that reaches a stranger is a miss. See the [model notes](tools/person-model.md) and the [comparison](tools/candidate-evaluation.md#decision).
+
+**Hits.** A duel shot is judged on the frame the player saw, for up to 500 ms after firing. Release builds now use this rule too. Group modes keep the 100 ms limit.
+
+**Compatibility.** The carbine has its own stats and a new wire value, which v0.0.1 rejects. Install the same build on both phones.
+
+**Checks.** Lint reported no errors. All 76 Android unit tests passed except one that is skipped without a desktop build of the camera library, and all 45 server tests passed. The release audit passed. On an Android 15 emulator, a full duel against a scripted opponent ran from the scan to an elimination and respawn in the debug build. The shrunk release build opened the menus, range and camera practice and registered hits on a photo of a person. The unsigned release for phones is 69 MB, compared with 168 MB for v0.0.1. Nothing in this entry has run on a real phone yet, so detection speed, camera zoom and heat are still to be measured there.
+
 ## Shared tactical HUD
 
 Virtual Range, Camera Practice, and live matches share the same controls and combat feedback. Settings stores position, size, and opacity per HUD group. Range and Camera Practice keep their own navigation and training readouts.
@@ -18,13 +34,13 @@ Settings now lays out equal-size cards in shared rows and keeps haptic intensity
 
 On an Android 16 x86_64 emulator, the 486x230 model matched its desktop run exactly (score 0.9180, 1363 mask cells). Median inference with two CPU threads was 106 ms, against 282 ms for the pinned model. In Camera Check, median frame age was 117 ms over 162 frames, against 299 ms over 61 frames. Zero frames met 100 ms in either run, and the virtual camera showed no person. These emulator timings do not predict phone speed.
 
-On the Galaxy M55, 486x230 cut median GPU inference from 163 to 87 ms and median live frame age from 417 to 237 ms. Zero frames met 100 ms at any size, because about 100 ms passes before analysis starts. Mask decoding took 50 to 92 ms with a person in view, so the decoder now copies prototype rows in bulk. That change has not been timed on a phone. See the [size comparison](tools/candidate-evaluation.md#smaller-inputs-from-the-same-weights) and [phone commands](tools/yolact-model.md#derive-and-measure-a-smaller-input).
+On the Galaxy M55, 486x230 cut median GPU inference from 163 to 87 ms and median live frame age from 417 to 237 ms. Zero frames met 100 ms at any size, because about 100 ms passes before analysis starts. Mask decoding took 50 to 92 ms with a person in view, so the decoder now copies prototype rows in bulk. That change has not been timed on a phone. See the [size comparison](tools/candidate-evaluation.md#smaller-inputs-from-the-same-weights) and [phone commands](https://github.com/ojasJO/Schutzstaffel/blob/3463df4/tools/yolact-model.md#derive-and-measure-a-smaller-input).
 
 The Android debug and release builds, lint, unit tests, server test suite and release audit passed. These local Android builds used NDK 28.2.13676358 because the pinned NDK 30.0.16248370 was not installed.
 
 ## Delayed hits for slow phones
 
-Debug builds that use a derived input size now judge a duel shot on the frame the player saw, once that frame finishes. The [model notes](tools/yolact-model.md#delayed-hits-in-debug-builds) describe the rule. Release builds are unchanged.
+Debug builds that use a derived input size now judge a duel shot on the frame the player saw, once that frame finishes. The [model notes](https://github.com/ojasJO/Schutzstaffel/blob/3463df4/tools/yolact-model.md#delayed-hits-in-debug-builds) describe the rule. Release builds are unchanged.
 
 Replaying the frame times recorded on the Galaxy M55 through this rule gave a usable frame for 97% of shots at 486x230, with a median confirmation 223 ms after the shot. The pinned 550x550 model reached 52%. Under the 100 ms rule, no recorded frame was usable at any size.
 
@@ -53,7 +69,7 @@ The Android 16 OnePlus Nord 3 5G passed the bundled model's five on-device fixtu
 
 ## Native YUV preprocessing benchmark
 
-The Android camera analyzer can pack the cropped, rotated YUV frame into the existing model tensor in one JNI call. It reads the camera planes within the frame lease and writes directly to the interpreter's input buffer. The Kotlin implementation uses the same sampling map and remains available as a fallback and debug comparison. See [benchmark commands](tools/yolact-model.md#compare-kotlin-and-c-preprocessing).
+The Android camera analyzer can pack the cropped, rotated YUV frame into the existing model tensor in one JNI call. It reads the camera planes within the frame lease and writes directly to the interpreter's input buffer. The Kotlin implementation uses the same sampling map and remains available as a fallback and debug comparison. See [benchmark commands](https://github.com/ojasJO/Schutzstaffel/blob/3463df4/tools/yolact-model.md#compare-kotlin-and-c-preprocessing).
 
 On the Windows workstation, a JNI library built from the Android kernel source with MSVC `/O2` passed two host JUnit tests. Kotlin and C++ produced identical tensor bytes across four rotations and two chroma layouts. After warm-up, 50 alternating runs measured Kotlin p50/p95 of 8.257/10.334 ms and C++ p50/p95 of 3.249/4.606 ms. These are synthetic preprocessing timings on one host. Physical-device preprocessing, end-to-end freshness, and sustained behavior remain open.
 
@@ -71,11 +87,11 @@ The integration branch starts from `3261aa7`. The standalone prototype used a di
 
 The client keeps the existing CameraX viewport, YOLACT model, observation ring, 100 ms freshness check, and calibration gate. Both hosting modes still enter RoomHub and RoomAuthority through the existing Protobuf contract. The presentation module receives local shot IDs, confirmed damage IDs, the reload deadline and device preferences. It receives no camera frames or room credentials.
 
-Seven guns are checked in under `presentation/src/main/assets/guns`. The original projector and its four sounds come from `python presentation/tools/generate_projector.py`, which needs only Python 3.11. The other six use CC0 models and recordings. `presentation/tools/import_guns.py` rebuilds them and lists the files it needs, and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) gives their sources.
+Eight guns are checked in under `presentation/src/main/assets/guns`. The original projector and its four sounds come from `python presentation/tools/generate_projector.py`, which needs only Python 3.11. `presentation/tools/import_guns.py` rebuilds the other seven and lists the files it needs, `make_skins.py` then paints their finishes, and `make_light.py` makes the light they reflect. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) gives the sources and licences.
 
-To add a gun, give it the clips Idle, Fire (at most 180 ms) and Reload (2 seconds), add it to `Gun.kt` with its sound times, and list its files in the notices. `GunTest` checks the clips, and the release audit checks the notices. The earlier Blender experiment in `generate_assets.py` produces separate assets.
+To add a gun, give it the clips Idle, Fire (at most 180 ms) and Reload (2 seconds), add it to `Gun.kt` with its sound times, give it stats in `WeaponSpec` and a wire type, and list its files in the notices. `GunTest` checks the clips, and the release audit checks the notices. The earlier Blender experiment in `generate_assets.py` produces separate assets.
 
-Open **Guns** from the home screen to try the shot and reload of each gun without a camera. On Android 15 and 16, open **Camera Check** and try a practice shot. Check that the preview remains visible behind the model and the reticle stays fixed. Repeat with mirrored controls, reduced motion, muted audio and after backgrounding. In a real duel, verify that held fire stops on focus loss, the reload animation follows the authoritative deadline, and reconnecting does not replay old effects. Physical-device verification is still required.
+Open **Change gun** from the home screen to set up each gun, and **Practice range** to try it without a camera. On Android 15 and 16, switch to **Camera practice** there and try a practice shot. Check that the preview remains visible behind the model and the reticle stays fixed. Repeat with mirrored controls, reduced motion, muted audio and after backgrounding. In a real duel, verify that held fire stops on focus loss, the reload animation follows the authoritative deadline, and reconnecting does not replay old effects. Physical-device verification is still required.
 
 ## Build prerequisites
 
@@ -105,4 +121,4 @@ JDK 21.0.10, Android SDK Platform 36 and ADB were present on the Windows worksta
 
 AGP 9.3.1 and Kotlin 2.2.10 share a root plugin classpath in the Android build to resolve the AGP built-in Kotlin classloading dependency. The server-only root excludes the Android plugins. Antigravity reviewed M0 with medium reasoning effort and a 25-minute timeout.
 
-The MIT-licensed YOLACT-Edge CPU model is pinned in [the model import notes](tools/yolact-model.md). Desktop inference took approximately 400–488 ms in the probe environment. That result exceeds the initial 100 ms observation budget and does not establish phone throughput. Physical devices must qualify before live play is enabled.
+The first model was the MIT-licensed YOLACT-Edge, described in its [import notes](https://github.com/ojasJO/Schutzstaffel/blob/3463df4/tools/yolact-model.md). Desktop inference took approximately 400–488 ms in the probe environment. The app now uses the [current person model](tools/person-model.md).

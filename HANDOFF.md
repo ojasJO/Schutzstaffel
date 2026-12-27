@@ -1,5 +1,7 @@
 # Camera Match checkpoint
 
+This checkpoint predates the current guns, person model and hit rule. Read the first section of [DEVELOPMENT.md](DEVELOPMENT.md) and the [model notes](tools/person-model.md) first. Links to removed files open the last version that had them.
+
 ## Session Summary
 
 The newest follow-up from `8787da7` prepares smaller camera model inputs. `tools/resize_yolact.py` derives them from the pinned weights, and debug builds can load one for measurement. Gameplay still uses the pinned 550x550 model and the 100 ms freshness cutoff. On the M55, 486x230 cut median frame age from 417 to 237 ms, but no frame met 100 ms. About 100 ms passes before analysis starts, so a smaller model cannot meet the limit alone. See the [phone results](tools/candidate-evaluation.md#wide-inputs-on-the-sm-m556b).
@@ -43,7 +45,7 @@ Resume [PRD.md](PRD.md) and [PLAN.md](PLAN.md) from `main`. The next delivery ga
 
 - `RoomAuthority` owns state and deadlines via a bounded single-writer worker mailbox (`canJoin` and `guardCommand` run inside the serialized writer). The plan calls for a coroutine mailbox; revisit that difference before closing the milestone.
 - `RoomHub` defaults `qualifiedGroups = emptySet()` (duel-only) until physical-device attribution qualifies a specific group size.
-- Use the 100 ms freshness gate, generation validation, and motion fences to reject stale results. Keep `yolact-edge.tflite` in production until a replacement is verified for licensing, mask quality, and device latency; stock MediaPipe Tasks SDK was disqualified due to telemetry.
+- Use the 100 ms freshness gate, generation validation, and motion fences to reject stale results. `yolact-edge.tflite` stayed in production until a replacement was verified for licensing and mask quality. RTMDet-Ins on NCNN has since replaced it, and its latency on phones is still to be measured. Stock MediaPipe Tasks SDK was disqualified due to telemetry.
 - Keep frames, masks, tracks, and appearance features strictly on-device (`GroupSessionBridge` is in-memory only and clears on `WELCOME`, duel mode, abort/close, roster change, and `MatchController.close()`).
 - Keep `compileSdk = "36"` and `targetSdk = "36"` with Filament `1.75.0` (`minCompileSdk = 1`) rather than prematurely requiring `platforms;android-37.0`.
 
@@ -87,7 +89,7 @@ No database or persistent player records. Preferences use on-device DataStore. [
 ## TODO / Next Steps
 
 1. Attach two physical Android phones on offline Wi-Fi (or hotspot), install `app/build/outputs/apk/debug/app-debug.apk`, and run the M1/M3/M5 verification matrix in [PLAN.md](PLAN.md) (`./gradlew :app:connectedDebugAndroidTest`, offline duel/rematch, camera latency benchmark, Filament layer/focus/thermal checks).
-2. Try delayed hits on two phones, then decide whether they become a game rule. Debug builds that use a derived input size confirm a duel shot when the frame the player saw finishes, about a quarter of a second later on the M55. Release builds and the pinned model keep the 100 ms rule. See [Delayed hits](tools/yolact-model.md#delayed-hits-in-debug-builds). Check 486x230 masks with real players first, and measure the preview delay, which the code assumes is 80 ms.
+2. Try delayed hits on two phones, then decide whether they become a game rule. Debug builds that use a derived input size confirm a duel shot when the frame the player saw finishes, about a quarter of a second later on the M55. Release builds and the pinned model keep the 100 ms rule. See [Delayed hits](https://github.com/ojasJO/Schutzstaffel/blob/3463df4/tools/yolact-model.md#delayed-hits-in-debug-builds). Check 486x230 masks with real players first, and measure the preview delay, which the code assumes is 80 ms.
 3. Run online dedicated-server play across two separate networks (M4 exit).
 4. Run held-out group attribution trials before enabling any group capability gate (M6 exit).
 5. Re-run the release audit after dependency changes and smoke-test a signed release on phones.
@@ -112,7 +114,7 @@ Read [PRD.md](PRD.md) and [PLAN.md](PLAN.md) in full before changing behavior. K
 
 - Build and CI: [.github/workflows/build.yml](.github/workflows/build.yml), [.gitignore](.gitignore), [gradle/libs.versions.toml](gradle/libs.versions.toml).
 - Protocol, authority, and transport: [camera_match.proto](protocol/src/main/proto/camera_match.proto), [ProtocolVersion.kt](protocol/src/main/kotlin/dev/cameramatch/protocol/ProtocolVersion.kt), [WireCompatibilityTest.kt](protocol/src/test/kotlin/dev/cameramatch/protocol/WireCompatibilityTest.kt), [RoomAuthority.kt](authority/src/main/kotlin/dev/cameramatch/authority/RoomAuthority.kt), `RoomAuthorityTest.kt`, [RoomHub.kt](transport/src/main/kotlin/dev/cameramatch/transport/RoomHub.kt), `WireState.kt`, `RoomHubCapabilityGateTest.kt`.
-- Vision and tooling: [YolactDecoder.kt](vision/src/main/kotlin/dev/cameramatch/vision/YolactDecoder.kt), [YolactModel.kt](vision/src/main/kotlin/dev/cameramatch/vision/YolactModel.kt), [LocalObservation.kt](vision/src/main/kotlin/dev/cameramatch/vision/LocalObservation.kt), [YolactFixtureTest.kt](vision/src/test/kotlin/dev/cameramatch/vision/YolactFixtureTest.kt), [candidate-evaluation.md](tools/candidate-evaluation.md).
+- Vision and tooling: [YolactDecoder.kt](https://github.com/ojasJO/Schutzstaffel/blob/3463df4/vision/src/main/kotlin/dev/cameramatch/vision/YolactDecoder.kt), [YolactModel.kt](https://github.com/ojasJO/Schutzstaffel/blob/3463df4/vision/src/main/kotlin/dev/cameramatch/vision/YolactModel.kt), [LocalObservation.kt](vision/src/main/kotlin/dev/cameramatch/vision/LocalObservation.kt), [YolactFixtureTest.kt](https://github.com/ojasJO/Schutzstaffel/blob/3463df4/vision/src/test/kotlin/dev/cameramatch/vision/YolactFixtureTest.kt), [candidate-evaluation.md](tools/candidate-evaluation.md).
 - LAN: [LanHotspot.kt](lan/src/main/kotlin/dev/cameramatch/lan/LanHotspot.kt), `LanDiscovery.kt`, `LanNetworks.kt`, `LanHotspotTest.kt`, `LanDiscoveryTest.kt`, `LanNetworksTest.kt`, `LanIdentityTest.kt`, `LanInvitationTest.kt`.
 - Presentation & App: `Projector.kt`, `WeaponLayer.kt`, `projector.glb`, 4 WAVs, [GroupSessionBridge.kt](app/src/main/kotlin/dev/cameramatch/app/GroupSessionBridge.kt), [MatchController.kt](app/src/main/kotlin/dev/cameramatch/app/MatchController.kt), [MatchScreen.kt](app/src/main/kotlin/dev/cameramatch/app/MatchScreen.kt), [GroupWiringTest.kt](app/src/test/kotlin/dev/cameramatch/app/GroupWiringTest.kt).
 - Docs: [PLAN.md](PLAN.md), [DEVELOPMENT.md](DEVELOPMENT.md), [HANDOFF.md](HANDOFF.md).

@@ -1,3 +1,3 @@
--keepclasseswithmembernames class dev.cameramatch.vision.NativeYuv {
+-keepclasseswithmembernames class dev.cameramatch.vision.Native* {
     native <methods>;
 }

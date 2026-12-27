@@ -8,10 +8,8 @@ import kotlin.math.ceil
 object YuvPackingBenchmark {
     fun run(): String {
         check(NativeYuv.available) { "Native YUV library unavailable" }
-        val side = YolactDecoder.InputSide
-        val lookup = YolactDecoder.quantizedLookup(1f, -128)
-        val packer = YuvPacker(side, lookup)
-        val kotlin = ByteBuffer.allocateDirect(side * side * 3)
+        val packer = YuvPacker(PersonModel.Width, ByteArray(256) { it.toByte() }, PersonModel.Height)
+        val kotlin = ByteBuffer.allocateDirect(PersonModel.Width * PersonModel.Height * 3)
         val native = ByteBuffer.allocateDirect(kotlin.capacity())
         val crop = CameraCrop(10, 6, 630, 354)
         fun plane(row: Int, pixel: Int, height: Int, salt: Int): YuvPacker.Plane {

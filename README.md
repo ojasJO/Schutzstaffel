@@ -8,8 +8,9 @@ ALT REALITY is a first-person Android game for two people in the same room. Your
 
 [Download ALT REALITY v0.0.1 for Android](https://github.com/ojasJO/Schutzstaffel/releases/tag/v0.0.1)
 
-- **Play Together** starts a local duel. Connect both phones to the same Wi-Fi, host a room, and share the invitation QR code.
-- **Range** lets you try weapons in a 3D training bay. Switch to **Camera Practice** to aim through your phone's camera.
+- **Play Together** starts a local duel. Connect both phones to the same Wi-Fi, host a room, and share the invitation QR code. Scan your opponent before the match so the game can tell them apart from other people.
+- **Change gun** lets you pick a gun and give it a skin, a silencer or compensator, and a sight or 3x scope.
+- **Practice range** lets you try weapons in a 3D training bay. Switch to **Camera practice** to aim through your phone's camera.
 - **Settings** lets you move, resize, and fade individual HUD controls.
 
 This is an early preview. Camera performance varies by phone.

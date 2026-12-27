@@ -26,7 +26,7 @@ class DelayedShotsTest {
             val scene = now - age
             if (scene >= 0 && scene % spacing == 0) assertTrue(ring.record(frame(scene, now), 1))
             // The held trigger repeats after 200 ms plus a few milliseconds of scheduling.
-            if (now >= 1_000 && (now - 1_000) % 204 == 0 && fired < 25) assertTrue(shots.fire(fired++, ms(now), 1))
+            if (now >= 1_000 && (now - 1_000) % 204 == 0 && fired < 25) assertTrue(shots.fire(fired++, ms(now), 1, ms(190)))
             if (now % 8 == 0) shots.next(ms(now)) { at, generation -> ring.match(at, generation, ms(now)) }?.let {
                 if (it.frame is ShotMatch.Found) matched++
                 sent.add(it.shot to now)
@@ -40,11 +40,21 @@ class DelayedShotsTest {
     }
 
     @Test
+    fun aFasterGunSendsItsRoundsFaster() {
+        val shots = DelayedShots<Int>()
+        for (round in 0..2) assertTrue(shots.fire(round, ms(1_000 + round * 100), 1, ms(90)))
+        // One late frame decides all three. They still leave one at a time, at the gun's own rate.
+        val sent = (1_300..1_600 step 8).filter { shots.next(ms(it)) { _, _ -> ShotMatch.Missed } != null }
+        assertEquals(3, sent.size)
+        assertTrue(sent.zipWithNext().all { (before, after) -> after - before in 90..98 })
+    }
+
+    @Test
     fun laterRoundsKeepTheirOwnFrameButNeverOvertake() {
         val shots = DelayedShots<String>()
-        assertTrue(shots.fire("first", ms(1_000), 1))
-        assertFalse(shots.fire("too soon", ms(1_100), 1))
-        assertTrue(shots.fire("second", ms(1_200), 1))
+        assertTrue(shots.fire("first", ms(1_000), 1, ms(190)))
+        assertFalse(shots.fire("too soon", ms(1_100), 1, ms(190)))
+        assertTrue(shots.fire("second", ms(1_200), 1, ms(190)))
         val frame = ShotMatch.Found(frame(1_120, 1_300))
         assertNull(shots.next(ms(1_300)) { at, _ -> if (at == ms(1_000)) ShotMatch.Waiting else frame })
         // The second round's frame has left the history by now.

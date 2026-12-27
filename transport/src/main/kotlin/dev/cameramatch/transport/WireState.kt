@@ -39,6 +39,7 @@ private fun Phase.wire(): RoomPhase = RoomPhase.valueOf("ROOM_PHASE_$name")
 
 internal fun WeaponType.core(): dev.cameramatch.core.WeaponSpec? = when (this) {
     WeaponType.WEAPON_TYPE_RIFLE -> dev.cameramatch.core.WeaponSpec.RIFLE
+    WeaponType.WEAPON_TYPE_CARBINE -> dev.cameramatch.core.WeaponSpec.CARBINE
     WeaponType.WEAPON_TYPE_SMG -> dev.cameramatch.core.WeaponSpec.SMG
     WeaponType.WEAPON_TYPE_PISTOL -> dev.cameramatch.core.WeaponSpec.PISTOL
     WeaponType.WEAPON_TYPE_REVOLVER -> dev.cameramatch.core.WeaponSpec.REVOLVER
@@ -133,7 +134,7 @@ internal fun GameEvent.wire(state: RoomState): ServerEnvelope? {
             if (player == null || target == null) return null
             builder.setEvent(event.setDamage(Damage.newBuilder().setShooterSlot(player.slot)
                 .setTargetSlot(target.slot).setTargetLifeId(lifeId ?: target.lifeId)
-                .setDamage(20).setHealth(value ?: target.hp)))
+                .setDamage(player.weapon.damage).setHealth(value ?: target.hp)))
         }
         EventKind.ELIMINATED -> {
             if (player == null || target == null) return null

@@ -56,6 +56,7 @@ class CameraSession @MainThread constructor(
     private var failed = false
     private var status: CameraStatus? = null
     private var frameId = 0L
+    private var zoom = 1f
     private var viewportDirty = true
     private var cachedViewport: ViewportKey? = null
     private val windowLocation = IntArray(2)
@@ -138,6 +139,21 @@ class CameraSession @MainThread constructor(
         if (!failed) updateStatus(CameraStatus.Starting)
     }
 
+    /** Magnifies the preview and the analysed frames together. The centre of the picture stays where it is. */
+    @MainThread
+    fun zoomTo(ratio: Float) {
+        checkMainThread()
+        if (zoom == ratio) return
+        zoom = ratio
+        applyZoom()
+    }
+
+    private fun applyZoom() {
+        val camera = binding?.camera ?: return
+        val limits = camera.cameraInfo.zoomState.value ?: return
+        camera.cameraControl.setZoomRatio(zoom.coerceIn(limits.minZoomRatio, limits.maxZoomRatio))
+    }
+
     @MainThread
     override fun close() {
         checkMainThread()
@@ -209,6 +225,7 @@ class CameraSession @MainThread constructor(
             binding = Binding(bindingId, geometry, cameraPreview, analysis, camera, observer)
             activeBinding = bindingId
             camera.cameraInfo.cameraState.observe(owner, observer)
+            if (zoom != 1f) applyZoom()
         } catch (failure: RuntimeException) {
             analysis.clearAnalyzer()
             service.unbind(cameraPreview, analysis)

@@ -34,7 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -43,9 +43,11 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.cameramatch.presentation.Gun
+import dev.cameramatch.presentation.Loadout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -57,37 +59,51 @@ private val hapticKey = booleanPreferencesKey("haptic")
 private val volumeKey = floatPreferencesKey("volume")
 private val hudLayoutKey = stringPreferencesKey("hud_layout")
 private val gunKey = stringPreferencesKey("gun")
+private val loadoutKeys = Gun.entries.associateWith { stringPreferencesKey("loadout_${it.name}") }
+
+// The last known settings, so that a new screen does not first draw the defaults.
+private var latest = GameSettings()
 
 internal data class GameSettings(
     val mirrored: Boolean = false,
     val reducedMotion: Boolean = false,
     val haptics: Boolean = false,
     val volume: Float = 0.65f,
+    val loadouts: Map<Gun, Loadout> = Gun.entries.associateWith(::Loadout),
     val gun: Gun = Gun.RIFLE,
     val hudLayout: HudLayout = HudLayout(),
     val strongHaptics: Boolean = false,
-)
+    val loaded: Boolean = false,
+) {
+    val loadout get() = loadouts.getValue(gun)
+}
 
-internal suspend fun saveGun(context: Context, gun: Gun) {
-    context.gameSettings.edit { it[gunKey] = gun.name }
+/** Saves how a gun is set up and makes it the gun to play with. */
+internal suspend fun saveLoadout(context: Context, loadout: Loadout) {
+    context.gameSettings.edit {
+        it[gunKey] = loadout.gun.name
+        it[loadoutKeys.getValue(loadout.gun)] = loadout.saved()
+    }
 }
 
 @Composable
 internal fun gameSettings(context: Context): GameSettings {
     val flow = remember(context) {
-        context.gameSettings.data.map {
+        context.gameSettings.data.map { saved ->
             GameSettings(
-                it[mirroredKey] ?: false,
-                it[motionKey] ?: false,
-                it[hapticKey] ?: false,
-                (it[volumeKey] ?: 0.65f).coerceIn(0f, 1f),
-                Gun.saved(it[gunKey]),
-                HudLayout.decode(it[hudLayoutKey]),
-                it[strongerHapticKey] ?: false,
+                mirrored = saved[mirroredKey] ?: false,
+                reducedMotion = saved[motionKey] ?: false,
+                haptics = saved[hapticKey] ?: false,
+                volume = (saved[volumeKey] ?: 0.65f).coerceIn(0f, 1f),
+                loadouts = loadoutKeys.mapValues { (gun, key) -> Loadout.restore(gun, saved[key]) },
+                gun = Gun.saved(saved[gunKey]),
+                hudLayout = HudLayout.decode(saved[hudLayoutKey]),
+                strongHaptics = saved[strongerHapticKey] ?: false,
+                loaded = true,
             )
-        }.catch { if (it is IOException) emit(GameSettings()) else throw it }
+        }.catch { if (it is IOException) emit(GameSettings(loaded = true)) else throw it }.onEach { latest = it }
     }
-    return flow.collectAsState(initial = GameSettings()).value
+    return flow.collectAsState(initial = latest).value
 }
 
 @Composable
@@ -175,7 +191,7 @@ internal fun GameSettingsPanel(context: Context) {
                             Text(
                                 "Game volume",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = AltPalette.SoftBlack,
+                                color = AltPalette.WarmOffWhite,
                             )
                             Text(
                                 "${(displayVolume * 100).toInt()}%",
@@ -195,7 +211,7 @@ internal fun GameSettingsPanel(context: Context) {
                                 scope.launch { context.gameSettings.edit { p -> p[volumeKey] = result } }
                             },
                             colors = SliderDefaults.colors(
-                                thumbColor = AltPalette.SoftBlack,
+                                thumbColor = AltPalette.ChampagneGold,
                                 activeTrackColor = AltPalette.ChampagneGold,
                                 inactiveTrackColor = AltPalette.WarmBorder,
                             ),
@@ -227,6 +243,13 @@ internal fun GameSettingsPanel(context: Context) {
                 }
             }
         }
+        Text(
+            stringResource(R.string.credits_title),
+            modifier = Modifier.padding(top = 10.dp),
+            style = MaterialTheme.typography.titleMedium,
+            color = AltPalette.WarmOffWhite,
+        )
+        Text(stringResource(R.string.credits), style = MaterialTheme.typography.bodySmall, color = AltPalette.SoftInkMuted)
     }
 }
 
@@ -260,7 +283,7 @@ private fun SettingToggleCard(
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = AltPalette.SoftBlack,
+                    color = AltPalette.WarmOffWhite,
                 )
                 Text(
                     subtitle,
@@ -273,8 +296,8 @@ private fun SettingToggleCard(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = AltPalette.WarmOffWhite,
-                    checkedTrackColor = AltPalette.SoftBlack,
+                    checkedThumbColor = AltPalette.SoftBlack,
+                    checkedTrackColor = AltPalette.ChampagneGold,
                     checkedBorderColor = AltPalette.ChampagneGold,
                     uncheckedThumbColor = AltPalette.SoftInkMuted,
                     uncheckedTrackColor = AltPalette.WarmElevated,

@@ -71,6 +71,7 @@ enum WeaponType {
   WEAPON_TYPE_SHOTGUN = 5;
   WEAPON_TYPE_SNIPER = 6;
   WEAPON_TYPE_PROJECTOR = 7;
+  WEAPON_TYPE_CARBINE = 8;
 }
 
 enum RoomPhase {

@@ -67,7 +67,7 @@ class ObservationReplayTest {
     }
 
     @Test
-    fun movingFromAClearMaskToOcclusionAndOverlapNeverReusesAnOlderHit() {
+    fun somebodyWhoStepsInFrontBlocksTheRoundAtOnce() {
         val ring = ObservationRing()
         val visible = mask(100) { x, y -> x in 40..60 && y in 40..60 }
         val occluded = mask(100) { x, y -> x in 53..60 && y in 40..60 }
@@ -76,8 +76,8 @@ class ObservationReplayTest {
         assertEquals(ReticleResult.VISIBLE_PERSON, assessReticle(ring.select(ms(20), 1), center, ms(20), 1))
         assertTrue(ring.record(snapshot(2, 30, 40, masks = listOf(occluded)), 1))
         assertEquals(ReticleResult.NO_TARGET, assessReticle(ring.select(ms(40), 1), center, ms(40), 1))
-        assertTrue(ring.record(snapshot(3, 50, 60, masks = listOf(visible, visible)), 1))
-        assertEquals(ReticleResult.AMBIGUOUS, assessReticle(ring.select(ms(60), 1), center, ms(60), 1))
+        assertTrue(ring.record(snapshot(3, 50, 60, masks = listOf(occluded, visible)).withStrangers(setOf(1)), 1))
+        assertEquals(ReticleResult.OTHER_PERSON, assessReticle(ring.select(ms(60), 1), center, ms(60), 1))
         assertTrue(ring.record(snapshot(4, 70, 80), 1))
         assertEquals(ReticleResult.NO_TARGET, assessReticle(ring.select(ms(80), 1), center, ms(80), 1))
     }
