@@ -22,6 +22,7 @@ import kotlinx.coroutines.delay
 /**
  * A screen-relative layer between CameraX and the HUD. All times are local elapsed milliseconds.
  * With a [showcase], which gives a turn in degrees, the gun is shown from the side instead of in the player's hand.
+ * With a [range], the training room is drawn behind the gun and nothing below this layer is visible.
  */
 @Composable
 fun WeaponLayer(
@@ -38,6 +39,9 @@ fun WeaponLayer(
     alive: Boolean = true,
     aiming: Boolean = false,
     showcase: (() -> Float)? = null,
+    range: RangeScene? = null,
+    reloadDurationMs: Long = RELOAD_MS,
+    strongHaptics: Boolean = false,
 ) {
     val gun = loadout.gun
     val context = LocalContext.current
@@ -68,24 +72,28 @@ fun WeaponLayer(
                 volume,
                 if (cue == Cue.FIRE) gun.pitch else 1f,
             )
-            if (haptics && (cue == Cue.FIRE || cue == Cue.DAMAGE)) {
-                host.performHapticFeedback(
-                    if (cue == Cue.FIRE) HapticFeedbackConstants.CLOCK_TICK else HapticFeedbackConstants.LONG_PRESS
-                )
+            if (haptics) {
+                val feedback = when (cue) {
+                    Cue.FIRE -> HapticFeedbackConstants.CLOCK_TICK
+                    Cue.DAMAGE -> HapticFeedbackConstants.LONG_PRESS
+                    Cue.HIT, Cue.DRAW -> if (strongHaptics) HapticFeedbackConstants.LONG_PRESS
+                        else HapticFeedbackConstants.VIRTUAL_KEY
+                }
+                host.performHapticFeedback(feedback)
             }
         }
     }
     // Leaving the reload, by death, reconnecting or finishing it, cancels the sounds that remain.
-    LaunchedEffect(gun, alive && reloadEnd > 0) {
+    LaunchedEffect(gun, alive && reloadEnd > 0, reloadDurationMs) {
         if (!alive || currentEnd <= 0) return@LaunchedEffect
         val start = SystemClock.elapsedRealtime()
-        for (sound in gun.reloadSounds(currentEnd, start)) {
+        for (sound in gun.reloadSounds(currentEnd, start, reloadDurationMs)) {
             delay(start + sound.atMs - SystemClock.elapsedRealtime())
             playback.audio?.play(sound.sample, currentVolume)
         }
     }
     AndroidView(
-        factory = { Projector(it, showcase != null) },
+        factory = { Projector(it, showcase != null, range != null) },
         modifier = modifier,
         update = { projector ->
             projector.visibility = if (alive) View.VISIBLE else View.INVISIBLE
@@ -94,8 +102,10 @@ fun WeaponLayer(
             projector.left = mirrored
             projector.motion = !reducedMotion
             projector.reloadEnd = reloadEnd
+            projector.reloadDurationMs = reloadDurationMs
             projector.aiming = aiming && alive
             projector.turn = showcase?.invoke() ?: 0f
+            projector.range = range
             if (projector.shot != shot) {
                 if (projector.shot != null) projector.fired = SystemClock.elapsedRealtime()
                 projector.shot = shot

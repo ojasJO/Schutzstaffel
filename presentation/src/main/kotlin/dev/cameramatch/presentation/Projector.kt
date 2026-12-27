@@ -15,8 +15,11 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.tan
 
-/** Draws a gun over whatever is behind this view, either in the player's hand or, when [showcase] is set, from the side. */
-internal class Projector(context: Context, private val showcase: Boolean) : TextureView(context),
+/**
+ * Draws a gun over whatever is behind this view, either in the player's hand or, when [showcase] is set, from the side.
+ * With [training] it also draws the room of the virtual range.
+ */
+internal class Projector(context: Context, private val showcase: Boolean, private val training: Boolean) : TextureView(context),
     TextureView.SurfaceTextureListener, Choreographer.FrameCallback {
     var active = true
         set(value) {
@@ -47,6 +50,8 @@ internal class Projector(context: Context, private val showcase: Boolean) : Text
     var shot: Long? = null
     var fired = -1000L
     var reloadEnd = 0L
+    var reloadDurationMs = RELOAD_MS
+    var range: RangeScene? = null
     private var aim = 0f
     private var raised = -1000L
     private var render: Overlay? = null
@@ -60,7 +65,7 @@ internal class Projector(context: Context, private val showcase: Boolean) : Text
     private val clock = Choreographer.getInstance()
 
     init {
-        isOpaque = false
+        isOpaque = training
         surfaceTextureListener = this
     }
 
@@ -74,7 +79,7 @@ internal class Projector(context: Context, private val showcase: Boolean) : Text
         configureBuffer(texture, w, h)
         val surface = Surface(texture)
         val overlay = try {
-            Overlay(context, surface, showcase, ::raise)
+            Overlay(context, surface, showcase, training, ::raise)
         } catch (t: Throwable) {
             surface.release()
             throw t
@@ -123,14 +128,14 @@ internal class Projector(context: Context, private val showcase: Boolean) : Text
             else -> (aim - elapsed / AIM_MS).coerceAtLeast(goal)
         }
         val action = moving || now - fired in 0..FIRE_MS + 20 || now - raised in 0..RAISE_MS + 20 || reloadEnd > now
-        val state = listOf(fired, left, motion, reloadEnd > 0, aiming, turn, loadout)
+        val state = listOf(fired, left, motion, reloadEnd > 0, aiming, turn, loadout, range)
         slowFrames = (slowFrames + if (time - previousTick > 24_000_000L) 1 else -1).coerceIn(0, 8)
         if (slowFrames >= 6) slowUntil = time + 3_000_000_000L
         previousTick = time
         // Standing still needs half the frames, which leaves more of the phone for the camera.
-        val interval = if ((action || showcase) && time >= slowUntil) 0L else 31_000_000L
+        val interval = if ((action || showcase || training) && time >= slowUntil) 0L else 31_000_000L
         if (moving || state != lastState || lastFrame == 0L || (motion && time - lastFrame >= interval)) {
-            val hold = Hold(motion, left, fired, reloadEnd, raised, aim, turn)
+            val hold = Hold(motion, left, fired, reloadEnd, reloadDurationMs, raised, aim, turn, range)
             if (overlay.frame(time, now, hold)) {
                 lastFrame = time
                 lastState = state
@@ -144,13 +149,18 @@ const val AIM_MS = 170
 
 private const val RAISE_MS = 280L
 
+/** How much a player sees from top to bottom, in degrees. */
+internal const val HAND_FOV = 57.0
+
 /** What the player is doing with the gun in one frame. */
 private class Hold(
-    val motion: Boolean, val left: Boolean, val fired: Long, val reloadEnd: Long, val raised: Long, val aim: Float,
-    val turn: Float,
+    val motion: Boolean, val left: Boolean, val fired: Long, val reloadEnd: Long, val reloadMs: Long, val raised: Long,
+    val aim: Float, val turn: Float, val range: RangeScene?,
 )
 
-private class Overlay(context: Context, private val surface: Surface, private val showcase: Boolean, private val arrived: () -> Unit) {
+private class Overlay(
+    context: Context, private val surface: Surface, private val showcase: Boolean, training: Boolean, private val arrived: () -> Unit,
+) {
     private val studio = Studio.open(context)
     private val engine = studio.engine
     private val renderer = engine.createRenderer()
@@ -159,7 +169,8 @@ private class Overlay(context: Context, private val surface: Surface, private va
     private val lampId = studio.entities.create()
     private val cameraId = studio.entities.create()
     private val camera = engine.createCamera(cameraId)
-    private val chain = engine.createSwapChain(surface, 1L)
+    private val chain = engine.createSwapChain(surface, if (training) 0L else 1L)
+    private val room = if (training) TrainingRoom(studio) else null
     private var model: GunModel? = null
     private var next: GunModel? = null
     private var ticket = 0
@@ -186,14 +197,15 @@ private class Overlay(context: Context, private val surface: Surface, private va
         camera.setExposure(1f)
         renderer.clearOptions = Renderer.ClearOptions().apply {
             clear = true
-            clearColor = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
+            clearColor = doubleArrayOf(0.0, 0.0, 0.0, if (room != null) 1.0 else 0.0)
         }
     }
 
     fun resize(w: Int, h: Int) {
         aspect = w.toFloat() / h
         view.viewport = Viewport(0, 0, w, h)
-        camera.setProjection(if (showcase) SHOW_FOV else 57.0, aspect.toDouble(), 0.02, 10.0, Camera.Fov.VERTICAL)
+        camera.setProjection(if (showcase) SHOW_FOV else HAND_FOV, aspect.toDouble(), 0.02, 10.0, Camera.Fov.VERTICAL)
+        room?.resize(w, h)
     }
 
     /** Loads the gun away from the screen. The previous one stays until the new one is complete. */
@@ -237,8 +249,11 @@ private class Overlay(context: Context, private val surface: Surface, private va
         // Idle returns every part to rest, so a reload cancelled by death leaves nothing behind. Aiming holds it still.
         gun.play("Idle", if (hold.motion && !showcase && hold.aim == 0f) now % 2000 else 0)
         if (hold.motion) {
-            // The deadline comes from the authority. Reload clips hold still while the last shot's recoil ends.
-            if (hold.reloadEnd > now) gun.play("Reload", (RELOAD_MS - (hold.reloadEnd - now)).coerceAtLeast(0))
+            // The deadline comes from the authority, and the clip is stretched to the gun's own reload time.
+            // Reload clips hold still while the last shot's recoil ends.
+            if (hold.reloadEnd > now) {
+                gun.play("Reload", (hold.reloadMs - (hold.reloadEnd - now)).coerceAtLeast(0) * RELOAD_MS / hold.reloadMs)
+            }
             if (now - hold.fired in 0..FIRE_MS) gun.play("Fire", now - hold.fired)
         }
         val low = if (hold.motion) (1f - (now - hold.raised) / RAISE_MS.toFloat()).coerceIn(0f, 1f) else 0f
@@ -253,6 +268,10 @@ private class Overlay(context: Context, private val surface: Surface, private va
             // Behind a 3x scope the eye sees only the scope picture, which the app draws. Lower the gun out of it.
             val scoped = if (gun.loadout.sight == Sight.SCOPE && hold.aim > 0.9f) 1f else 0f
             gun.hold(eased, 0.28f * low * low + scoped, hold.left)
+            if (room != null && hold.range != null) {
+                room.pose(hold.range, 1f + (gun.loadout.sight.zoom - 1f) * eased, hold.motion, now)
+                renderer.render(room.view)
+            }
         }
         renderer.render(view)
         renderer.endFrame()
@@ -266,6 +285,7 @@ private class Overlay(context: Context, private val surface: Surface, private va
             it.destroy()
         }
         next?.destroy()
+        room?.close()
         engine.destroyEntity(lampId)
         studio.entities.destroy(lampId)
         engine.destroyView(view)

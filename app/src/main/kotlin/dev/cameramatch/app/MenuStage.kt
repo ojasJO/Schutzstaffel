@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -164,8 +165,10 @@ internal fun MenuStage(
                 reducedMotion = still,
                 volume = if (loadoutOpen) settings.volume else 0f,
                 haptics = settings.haptics && loadoutOpen,
+                strongHaptics = settings.strongHaptics,
                 shot = shot,
                 reloadEnd = reloadEnd,
+                reloadDurationMs = settings.gun.spec.reloadMs,
                 showcase = { turn.value },
             )
             val shift = if (still) 0 else 1
@@ -189,7 +192,7 @@ internal fun MenuStage(
                     busy = reloadEnd > 0,
                     onChange = { scope.launch { saveLoadout(context, it) } },
                     onShot = { shot++ },
-                    onReload = { reloadEnd = SystemClock.elapsedRealtime() + 2_000 },
+                    onReload = { reloadEnd = SystemClock.elapsedRealtime() + settings.gun.spec.reloadMs },
                     onBack = onHome,
                 )
             }
@@ -258,7 +261,7 @@ private fun HomeControls(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     StageButton(stringResource(R.string.play_together), Modifier.widthIn(min = 216.dp), main = true, onPlay)
-                    StageButton(stringResource(R.string.menu_practice), Modifier.widthIn(min = 112.dp), main = false, onPractice)
+                    StageButton(stringResource(R.string.range), Modifier.widthIn(min = 112.dp), main = false, onPractice)
                 }
             } else {
                 Column(
@@ -268,7 +271,7 @@ private fun HomeControls(
                 ) {
                     GunLabel(settings, onLoadout)
                     StageButton(stringResource(R.string.play_together), Modifier.fillMaxWidth(), main = true, onPlay)
-                    StageButton(stringResource(R.string.menu_practice), Modifier.fillMaxWidth(), main = false, onPractice)
+                    StageButton(stringResource(R.string.range), Modifier.fillMaxWidth(), main = false, onPractice)
                 }
             }
         }
@@ -311,7 +314,7 @@ internal fun StageButton(text: String, modifier: Modifier = Modifier, main: Bool
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
     val scale = animateFloatAsState(if (pressed) 0.965f else 1f, spring(stiffness = 900f), label = "press")
-    val shape = RoundedCornerShape(16.dp)
+    val shape = CutCornerShape(topEnd = 12.dp, bottomStart = 12.dp)
     Box(
         modifier
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }

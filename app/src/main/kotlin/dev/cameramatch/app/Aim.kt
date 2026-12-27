@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -67,7 +67,7 @@ internal fun AimButton(sight: Sight, aiming: Boolean, enabled: Boolean, modifier
     Column(
         modifier = modifier
             .size(68.dp)
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(9.dp))
             .background(
                 when {
                     aiming -> AltPalette.ChampagneGold
@@ -75,7 +75,7 @@ internal fun AimButton(sight: Sight, aiming: Boolean, enabled: Boolean, modifier
                     else -> AltPalette.HudSurface.copy(alpha = 0.42f)
                 }
             )
-            .border(1.4.dp, AltPalette.ChampagneGold.copy(alpha = if (enabled) 1f else 0.2f), CircleShape)
+            .border(1.4.dp, AltPalette.ChampagneGold.copy(alpha = if (enabled) 1f else 0.2f), RoundedCornerShape(9.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         verticalArrangement = Arrangement.Center,
@@ -99,7 +99,9 @@ internal fun AimButton(sight: Sight, aiming: Boolean, enabled: Boolean, modifier
 
 /** The crosshair at the hip, or what the player sees through the fitted sight. [aim] is read while drawing. */
 @Composable
-internal fun AimPicture(sight: Sight, aim: State<Float>, onTarget: Boolean, protected: Boolean, confirmed: Boolean) {
+internal fun AimPicture(
+    sight: Sight, aim: State<Float>, spread: Boolean, onTarget: Boolean, protected: Boolean, confirmed: Boolean,
+) {
     Canvas(Modifier.fillMaxSize()) {
         val aimed = aim.value
         val scoped = if (sight == Sight.SCOPE) ((aimed - 0.55f) / 0.45f).coerceIn(0f, 1f) else 0f
@@ -110,7 +112,10 @@ internal fun AimPicture(sight: Sight, aim: State<Float>, onTarget: Boolean, prot
             onTarget -> AltPalette.ChampagneGold
             else -> AltPalette.WarmOffWhite
         }
-        if (hip > 0f) crosshair(color, hip, onTarget && !protected)
+        if (hip > 0f) {
+            crosshair(color, hip, onTarget && !protected)
+            if (spread) drawCircle(color.copy(alpha = 0.45f * hip), 34.dp.toPx(), style = Stroke(1.4.dp.toPx()))
+        }
         if (sight != Sight.SCOPE && aimed > 0f) {
             // The gun's own sight is at the centre. Only its aiming mark is drawn here.
             when (sight) {

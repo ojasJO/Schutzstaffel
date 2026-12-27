@@ -93,13 +93,21 @@ internal fun LoadoutControls(
             IconButton(onBack, Modifier.size(48.dp).semantics { contentDescription = back }) {
                 BackChevronIcon(color = AltPalette.WarmOffWhite, size = 22.dp)
             }
-            Text(
-                loadout.gun.title,
-                style = MaterialTheme.typography.headlineMedium,
-                color = AltPalette.WarmOffWhite,
-                modifier = Modifier.semantics { heading() },
-            )
-            Spacer(Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    loadout.gun.title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = AltPalette.WarmOffWhite,
+                    modifier = Modifier.semantics { heading() },
+                )
+                val spec = loadout.gun.spec
+                Text(
+                    "${spec.damage} damage, ${spec.magazine} rounds, ${spec.roundsPerMinute} a minute, " +
+                        "${spec.reloadMs / 1_000f} s reload",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = StageMuted,
+                )
+            }
             TryButton("Try shot", !busy, onShot)
             TryButton("Try reload", !busy, onReload)
         }
@@ -124,7 +132,9 @@ private fun options(part: Part, settings: GameSettings): List<Option> {
     val current = settings.loadout
     fun zoom(sight: Sight) = (if (sight.zoom % 1f == 0f) "${sight.zoom.toInt()}" else "${sight.zoom}") + "x zoom"
     return when (part) {
-        Part.GUN -> Gun.entries.map { Option(it.title, it.picture, it == current.gun, settings.loadouts.getValue(it)) }
+        Part.GUN -> Gun.entries.map {
+            Option(it.title, it.picture, it == current.gun, settings.loadouts.getValue(it), "${it.spec.damage} damage")
+        }
         Part.FINISH -> Finish.entries.map { Option(it.title, it.picture ?: current.gun.picture, it == current.finish, current.copy(finish = it)) }
         Part.MUZZLE -> Muzzle.entries.map { Option(it.title, it.picture, it == current.muzzle, current.copy(muzzle = it)) }
         Part.SIGHT -> Sight.entries.map { Option(it.title, it.picture, it == current.sight, current.copy(sight = it), zoom(it)) }
@@ -169,7 +179,7 @@ private fun OptionRow(options: List<Option>, onChange: (Loadout) -> Unit) {
 
 @Composable
 private fun OptionCard(option: Option, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = TacticalActionShape
     val edge by animateColorAsState(if (option.chosen) AltPalette.ChampagneGold else Color(0xFF35312B), label = "edge")
     val pattern = option.picture?.startsWith("skins/") == true
     Column(
@@ -178,7 +188,7 @@ private fun OptionCard(option: Option, onClick: () -> Unit) {
             .selectable(option.chosen, role = Role.RadioButton, onClick = onClick),
     ) {
         Box(Modifier.fillMaxWidth().height(58.dp), contentAlignment = Alignment.Center) {
-            picture(option.picture)?.let {
+            assetPicture(option.picture)?.let {
                 Image(
                     it, null,
                     Modifier.fillMaxSize().padding(if (pattern) 0.dp else 7.dp),
@@ -200,7 +210,7 @@ private fun OptionCard(option: Option, onClick: () -> Unit) {
 
 /** A small picture from the app's assets, decoded away from the screen's thread. */
 @Composable
-private fun picture(path: String?): ImageBitmap? {
+internal fun assetPicture(path: String?): ImageBitmap? {
     val assets = LocalContext.current.assets
     val image by produceState<ImageBitmap?>(null, path) {
         value = path?.let {

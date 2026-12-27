@@ -1,9 +1,9 @@
 package dev.cameramatch.presentation
 
-/** How long the authority takes to reload. Every reload clip has this length. */
+/** The length of every reload clip. The clip and its sounds are stretched to the gun's own reload time. */
 internal const val RELOAD_MS = 2_000L
 
-/** Fire clips are shorter than the 200 ms between shots, so held fire shows every shot. */
+/** The length of every fire clip. A faster gun starts the next one early. */
 internal const val FIRE_MS = 180L
 
 internal class ReloadSound(val atMs: Long, val sample: Int)
@@ -16,7 +16,7 @@ private val magazineReload = listOf(
 )
 
 /**
- * A gun changes the model, animation and sound only. Damage, fire rate, magazine and reload time are the same for all.
+ * The looks and sounds of a gun. Its damage, fire rate, magazine and reload time are in WeaponSpec under the same name.
  * Sound times follow the reload clips in presentation/tools/import_guns.py. The names are saved in the player's settings.
  * [pitch] speeds up the shot sound slightly where two guns share one recording.
  */
@@ -64,8 +64,8 @@ enum class Gun(
     val picture get() = "guns/${name.lowercase()}.webp"
 
     /** Sounds left in a reload that finishes at [reloadEnd], as delays from [now]. A late joiner hears only the rest. */
-    internal fun reloadSounds(reloadEnd: Long, now: Long) = reload.mapNotNull {
-        val wait = reloadEnd - RELOAD_MS + it.atMs - now
+    internal fun reloadSounds(reloadEnd: Long, now: Long, durationMs: Long = RELOAD_MS) = reload.mapNotNull {
+        val wait = reloadEnd - durationMs + it.atMs * durationMs / RELOAD_MS - now
         if (wait < -100) null else ReloadSound(wait.coerceAtLeast(0), it.sample)
     }
 

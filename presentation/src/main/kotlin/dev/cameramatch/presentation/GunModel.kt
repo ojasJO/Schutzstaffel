@@ -45,7 +45,7 @@ internal class GunFiles(val gun: ByteBuffer, val muzzle: ByteBuffer?, val sight:
 }
 
 /** A model whose textures are decoded in the background after it is created. */
-private class Piece(private val studio: Studio, bytes: ByteBuffer, wait: Boolean) {
+internal class Piece(private val studio: Studio, bytes: ByteBuffer, wait: Boolean) {
     val asset: FilamentAsset = checkNotNull(studio.loader.createAsset(bytes)) { "Unreadable model" }
     private var resources: ResourceLoader? = ResourceLoader(studio.engine).also {
         if (wait) it.loadResources(asset) else it.asyncBeginLoad(asset)

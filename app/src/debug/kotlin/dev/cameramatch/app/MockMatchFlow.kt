@@ -1311,7 +1311,7 @@ private fun MockRoundHud(
     }
 
     Box(Modifier.fillMaxSize()) {
-        AimPicture(sight, aim, targetLocked, protected = false, confirmed = confirmed)
+        AimPicture(sight, aim, false, targetLocked, protected = false, confirmed = confirmed)
         AimButton(
             sight, aiming, canAim,
             Modifier.align(Alignment.BottomStart).safeDrawingPadding().padding(start = 14.dp, bottom = 84.dp), onAim,

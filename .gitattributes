@@ -3,3 +3,5 @@
 *.glb binary
 *.wav binary
 *.ogg binary
+*.bin binary
+*.param binary

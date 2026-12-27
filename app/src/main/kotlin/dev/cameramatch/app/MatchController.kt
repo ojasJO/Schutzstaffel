@@ -344,6 +344,14 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         setReady(Ready.newBuilder().setRosterRevision(state.rosterRevision).setCameraReady(ready).setModelReady(ready))
     }
 
+    fun selectWeapon(gunName: String) {
+        val weapon = runCatching { dev.cameramatch.protocol.WeaponType.valueOf("WEAPON_TYPE_$gunName") }
+            .getOrDefault(dev.cameramatch.protocol.WeaponType.WEAPON_TYPE_RIFLE)
+        control {
+            setSelectWeapon(dev.cameramatch.protocol.SelectWeapon.newBuilder().setWeapon(weapon))
+        }
+    }
+
     fun configureDuration(milliseconds: Int) = control { state ->
         setConfigureRoom(ConfigureRoom.newBuilder().setRosterRevision(state.rosterRevision)
             .setRules(state.rules.toBuilder().setDurationMs(milliseconds)))
@@ -417,7 +425,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     fun shoot(target: PlayerState?) {
         val own = player ?: return
         val state = snapshot ?: return
-        val sentRecently = pending.values.maxOrNull()?.let { SystemClock.elapsedRealtime() - it < 190 } == true
+        val sentRecently = pending.values.maxOrNull()?.let { SystemClock.elapsedRealtime() - it < own.spec.fireIntervalMs - 10 } == true
         if (sentRecently || !canFire(state, own)) return
         val seq = nextSequence + 1
         val shot = Shot.newBuilder().setMatchId(state.matchId).setSequence(seq).setShooterLifeId(own.lifeId)
@@ -438,7 +446,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         val shot = Shot.newBuilder().setMatchId(state.matchId).setShooterLifeId(own.lifeId)
             .setLocalShotTimeMs(firedAtNanos / 1_000_000)
         if (target != null) shot.setTargetSlot(target.slot).setTargetLifeId(target.lifeId)
-        if (!delayedShots.fire(shot.build(), firedAtNanos, generation)) return
+        if (!delayedShots.fire(shot.build(), firedAtNanos, generation, own.spec.spacingNanos)) return
         waitingShots = delayedShots.size
         attemptedShot++
     }

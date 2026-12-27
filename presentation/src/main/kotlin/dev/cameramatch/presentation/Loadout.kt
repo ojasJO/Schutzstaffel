@@ -37,7 +37,7 @@ enum class Sight(val title: String, val zoom: Float, internal val asset: String?
 
 const val MAX_ZOOM = 3f
 
-/** How the player set up one gun. It changes looks, sound and zoom. Damage, fire rate and reload stay the same. */
+/** How the player set up one gun. It changes looks, sound and zoom, but never the gun's damage, fire rate or reload. */
 data class Loadout(
     val gun: Gun = Gun.RIFLE,
     val finish: Finish = Finish.FACTORY,

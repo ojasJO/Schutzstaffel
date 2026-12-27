@@ -1,6 +1,7 @@
 package dev.cameramatch.app
 
 import android.Manifest
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -16,8 +17,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.ExperimentalAnimationApi
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.BorderStroke
@@ -47,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -78,6 +87,7 @@ class MainActivity : ComponentActivity() {
                 getPreferences(MODE_PRIVATE).edit().putBoolean("camera_permission_answered", true).apply()
                 refreshCameraPermission()
             }
+            LaunchedEffect(Unit) { VisionRuntime.prewarm(this@MainActivity) }
             AltRealityTheme {
                 GameShell(
                     activity = this,
@@ -93,6 +103,16 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         refreshCameraPermission()
         hideStatusBar()
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+        VisionRuntime.prewarm(this)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) VisionRuntime.release()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -123,12 +143,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Route { Home, Local, Guide, Guns, Settings, CameraCheck, MockMatch }
+private enum class Route { Home, Local, Guide, Loadout, Range, Settings, CameraCheck, MockMatch }
 
 internal enum class CameraPermission { Request, Retry, Settings, Granted, Unavailable }
 
 @Composable
-@OptIn(ExperimentalAnimationApi::class)
 private fun GameShell(
     activity: ComponentActivity,
     cameraPermission: CameraPermission,
@@ -137,11 +156,19 @@ private fun GameShell(
 ) {
     val settings = gameSettings(activity)
     var route by rememberSaveable { mutableStateOf(Route.Home) }
-    val goHome = { route = Route.Home }
-    BackHandler(enabled = route != Route.Home, onBack = goHome)
+    val view = LocalView.current
+    val navigate: (Route) -> Unit = { destination ->
+        if (destination != route) {
+            if (settings.haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            route = destination
+        }
+    }
+    val goHome = { navigate(Route.Home) }
+    val goRange = { navigate(Route.Range) }
+    BackHandler(enabled = route != Route.Home) { if (route == Route.CameraCheck) goRange() else goHome() }
 
     if (route == Route.CameraCheck && cameraPermission == CameraPermission.Granted) {
-        CameraDiagnostic(activity, goHome)
+        CameraDiagnostic(activity, goHome, goRange)
         return
     }
     if (BuildConfig.DEBUG && route == Route.MockMatch) {
@@ -161,21 +188,31 @@ private fun GameShell(
         return
     }
 
-    updateTransition(route, label = "route").Crossfade(
-        animationSpec = tween(if (settings.reducedMotion) 0 else 240),
+    if (route == Route.Range) {
+        RangeScreen(activity, onBack = goHome, onCamera = { navigate(Route.CameraCheck) })
+        return
+    }
+
+    updateTransition(route, label = "route").AnimatedContent(
+        transitionSpec = {
+            val time = if (settings.reducedMotion) 0 else 220
+            val shift = if (settings.reducedMotion) 0 else if (targetState == Route.Home) -1 else 1
+            (fadeIn(tween(time)) + slideInHorizontally(tween(time)) { it * shift / 12 }) togetherWith
+                (fadeOut(tween(time)) + slideOutHorizontally(tween(time)) { -it * shift / 12 }) using SizeTransform(clip = false)
+        },
         // Home and the loadout are one stage, so the gun glides between them instead of fading.
-        contentKey = { if (it == Route.Guns) Route.Home else it },
+        contentKey = { if (it == Route.Loadout) Route.Home else it },
     ) { active ->
-        if (active == Route.Home || active == Route.Guns) {
+        if (active == Route.Home || active == Route.Loadout) {
             MenuStage(
                 context = activity,
-                loadoutOpen = route == Route.Guns,
-                onLoadout = { route = Route.Guns },
+                loadoutOpen = route == Route.Loadout,
+                onLoadout = { navigate(Route.Loadout) },
                 onHome = goHome,
-                onPlay = { route = Route.Local },
-                onPractice = { route = Route.CameraCheck },
-                onGuide = { route = Route.Guide },
-                onSettings = { route = Route.Settings },
+                onPlay = { navigate(Route.Local) },
+                onPractice = goRange,
+                onGuide = { navigate(Route.Guide) },
+                onSettings = { navigate(Route.Settings) },
             )
         } else MenuBackdrop {
             Box(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -183,7 +220,6 @@ private fun GameShell(
                     Route.Guide -> HowToPlayScreen(onBack = goHome)
                     Route.Settings -> SubScreenFrame(
                         title = stringResource(R.string.settings),
-                        subtitle = "Tune controls, motion, and sound for your device.",
                         onBack = goHome,
                     ) {
                         GameSettingsPanel(activity)
@@ -191,7 +227,7 @@ private fun GameShell(
                     Route.CameraCheck -> SubScreenFrame(
                         title = stringResource(R.string.camera_check),
                         subtitle = "Test aiming and camera readiness before joining a match.",
-                        onBack = goHome,
+                        onBack = goRange,
                     ) {
                         CameraPermissionCard(cameraPermission, requestCamera, openSettings)
                     }
@@ -207,7 +243,7 @@ private fun AltPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifi
     Button(
         onClick = onClick,
         colors = primaryPillColors(),
-        shape = RoundedCornerShape(14.dp),
+        shape = TacticalActionShape,
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
         modifier = modifier.heightIn(min = 50.dp),
     ) {
@@ -221,7 +257,10 @@ private fun HowToPlayScreen(onBack: () -> Unit) {
         title = stringResource(R.string.how_to_play),
         onBack = onBack,
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
             val wide = maxWidth >= 560.dp
             val imageHeight = if (wide) 88.dp else 120.dp
             val cards: @Composable (Modifier) -> Unit = { m ->
@@ -370,24 +409,22 @@ internal fun MenuScreenHeader(
     trailingAction: (@Composable () -> Unit)? = null,
 ) {
     val backLabel = stringResource(R.string.back)
-    Box(Modifier.fillMaxWidth().heightIn(min = 42.dp)) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.align(Alignment.CenterStart).offset(x = (-12).dp).size(42.dp)
-                .semantics { contentDescription = backLabel },
-        ) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)
+            .semantics { contentDescription = backLabel }) {
             BackChevronIcon(size = 20.dp)
         }
         Text(
             title,
             style = MaterialTheme.typography.headlineMedium,
             color = AltPalette.WarmOffWhite,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.align(Alignment.Center).padding(horizontal = 56.dp).semantics { heading() },
+            modifier = Modifier.weight(1f).semantics { heading() },
         )
-        if (trailingAction != null) {
-            Box(Modifier.align(Alignment.CenterEnd)) { trailingAction() }
-        }
+        trailingAction?.invoke()
     }
 }
 

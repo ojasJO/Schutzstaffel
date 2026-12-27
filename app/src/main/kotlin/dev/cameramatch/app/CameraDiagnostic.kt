@@ -1,6 +1,7 @@
 package dev.cameramatch.app
 
 import android.os.SystemClock
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
@@ -8,8 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,40 +27,42 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.cameramatch.camera.CameraSession
 import dev.cameramatch.camera.CameraStatus
+import dev.cameramatch.core.WeaponEffect
 import dev.cameramatch.presentation.WeaponLayer
 import dev.cameramatch.vision.LocalObservation
 import dev.cameramatch.vision.ObservationRing
-import dev.cameramatch.vision.PersonModel
 import dev.cameramatch.vision.Point
 import dev.cameramatch.vision.ReticleResult
 import dev.cameramatch.vision.assessReticle
 import dev.cameramatch.vision.assessShot
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.delay
 
+/** Practice with the real camera. Everybody in view is a target, and rounds are judged as in a duel. */
 @Composable
-internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
+internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, onRange: () -> Unit) {
     val preview = remember(activity) { PreviewView(activity) }
     var status by remember { mutableStateOf<CameraStatus>(CameraStatus.Starting) }
-    var modelStatus by remember { mutableStateOf("Preparing camera model…") }
+    var modelStatus by remember {
+        mutableStateOf(if (VisionRuntime.current() != null) "" else "Preparing camera model…")
+    }
     var observation by remember { mutableStateOf<LocalObservation?>(null) }
     var session by remember { mutableStateOf<CameraSession?>(null) }
     val frames = remember { ObservationRing() }
     val rounds = remember { DelayedShots<Unit>() }
     var waiting by remember { mutableIntStateOf(0) }
-    var ammo by remember { mutableIntStateOf(Magazine) }
     var shot by remember { mutableLongStateOf(0L) }
     var hit by remember { mutableLongStateOf(0L) }
-    var reloadEnd by remember { mutableLongStateOf(0L) }
+    var judged by remember { mutableIntStateOf(0) }
+    var feedback by remember { mutableStateOf<String?>(null) }
     var wantsAim by remember { mutableStateOf(false) }
     val settings = gameSettings(activity)
+    val chooseGun = rememberChooseTrainingGun(activity, settings)
+    val gun = rememberPracticeGun(settings.gun)
+    val spec = gun.spec
     val reduceEffects = thermalQuality(activity)
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtimeNanos()) }
 
     DisposableEffect(preview) {
-        val worker = Executors.newSingleThreadExecutor()
-        val model = AtomicReference<PersonModel>()
         var disposed = false
         lateinit var camera: CameraSession
         camera = CameraSession(preview, activity, {
@@ -68,44 +71,30 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                 observation = null
                 frames.invalidate(SystemClock.elapsedRealtimeNanos())
             }
-        }, worker) { frame ->
-            val engine = model.get()
-            val output = engine?.observe(frame)
-            if (output != null) frames.record(output, camera.previewGeneration)
-            if (output != null) activity.mainExecutor.execute {
-                if (!disposed && output.transformGeneration == camera.previewGeneration) {
-                    observation = output
-                    if (BuildConfig.DEBUG) output.timing?.let { timing ->
+        }, VisionRuntime.executor) { frame ->
+            val arrivedAt = frame.arrivedAtNanos
+            val source = "${frame.width}x${frame.height}"
+            val model = VisionRuntime.current()
+            val output = model?.observe(frame)
+            if (output != null) {
+                frames.record(output, camera.previewGeneration)
+                activity.mainExecutor.execute {
+                    if (!disposed && output.transformGeneration == camera.previewGeneration) {
                         val delivered = SystemClock.elapsedRealtimeNanos()
-                        android.util.Log.d(
-                            "CameraTiming",
-                            "${engine.backend} input=${engine.inputSize} native=${timing.nativePacking} clock=${if (timing.captureTimestampKnown) "capture" else "arrival"}" +
-                                " age_us=${(delivered - output.sceneTimeNanos) / 1_000}" +
-                                " before_analysis_us=${timing.beforeAnalysisNanos / 1_000}" +
-                                " preprocess_us=${timing.preprocessNanos / 1_000}" +
-                                " inference_us=${output.inferenceNanos / 1_000}" +
-                                " decode_us=${timing.decodeNanos / 1_000}" +
-                                " appearance_us=${timing.appearanceNanos / 1_000}" +
-                                " delivery_us=${(delivered - output.completedAtNanos) / 1_000}" +
-                                " people=${output.masks.size}",
-                        )
+                        now = delivered
+                        observation = output
+                        if (BuildConfig.DEBUG) logTiming("${model.backend} input=${model.inputSize} src=$source", output, arrivedAt, delivered)
                     }
                 }
             }
         }
         session = camera
-        worker.execute {
-            val initialized = runCatching { openVisionModel(activity) }
-            model.set(initialized.getOrNull())
-            activity.mainExecutor.execute {
-                if (!disposed) modelStatus = if (initialized.isSuccess) "" else "Local camera model unavailable."
-            }
+        VisionRuntime.ensureReady(activity) {
+            if (!disposed) modelStatus = if (it.isSuccess) "" else "Local camera model unavailable."
         }
         onDispose {
             disposed = true
             camera.close()
-            worker.execute { model.getAndSet(null)?.close() }
-            worker.shutdown()
         }
     }
     LaunchedEffect(preview) {
@@ -114,23 +103,22 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
             delay(50)
         }
     }
-
     LaunchedEffect(waiting > 0) {
         while (waiting > 0) {
             val at = SystemClock.elapsedRealtimeNanos()
             rounds.next(at) { firedAt, generation -> frames.match(firedAt, generation, at) }?.let {
-                if (assessShot(it.frame, it.generation) == ReticleResult.VISIBLE_PERSON) hit++
+                val found = assessShot(it.frame, it.generation) == ReticleResult.VISIBLE_PERSON
+                if (found) hit++
+                feedback = if (found) "Hit  −${spec.damage}" else "Miss"
+                judged++
             }
             waiting = rounds.size
             delay(8)
         }
     }
-    LaunchedEffect(reloadEnd) {
-        if (reloadEnd > 0) {
-            delay(reloadEnd - SystemClock.elapsedRealtime())
-            ammo = Magazine
-            reloadEnd = 0
-        }
+    LaunchedEffect(judged) {
+        delay(650)
+        feedback = null
     }
 
     val generation = session?.previewGeneration
@@ -138,8 +126,10 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
         assessReticle(it, Point(it.previewWidth / 2.0, it.previewHeight / 2.0), now, generation ?: -1, DelayedFrameNanos)
     } ?: ReticleResult.STALE
     val ready = status == CameraStatus.Streaming && modelStatus.isEmpty()
-    val reloading = reloadEnd > 0
-    val aiming = wantsAim && ready && !reloading
+    val canAim = ready && !gun.reloading
+    // Reloading lowers the gun. The player aims again when ready.
+    LaunchedEffect(canAim) { if (!canAim) wantsAim = false }
+    val aiming = wantsAim && canAim
     val sight = settings.loadout.sight
     val aim = aimProgress(aiming, sight, session, settings.reducedMotion)
     AltRealityTheme {
@@ -153,14 +143,16 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                     reducedMotion = settings.reducedMotion || reduceEffects,
                     volume = settings.volume,
                     haptics = settings.haptics,
+                    strongHaptics = settings.strongHaptics,
                     shot = shot,
                     hit = hit,
-                    reloadEnd = reloadEnd,
+                    reloadEnd = gun.reloadEnd,
+                    reloadDurationMs = spec.reloadMs,
                     aiming = aiming,
                 )
             }
             if (BuildConfig.DEBUG) Canvas(Modifier.fillMaxSize()) {
-                // Outlines show the quality of the masks.
+                // Outlines show the quality of the masks. Yellow ones are too old to play with.
                 val outline = if (live == ReticleResult.STALE) Color.Yellow else AltPalette.ChampagneGold
                 observation?.takeIf { it.transformGeneration == generation }?.let { frame ->
                     frame.previewToMask.inverse()?.let { toPreview ->
@@ -172,49 +164,71 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit) {
                 }
             }
             RoundHud(
-                health = null,
-                ammo = ammo,
+                health = 100,
+                ammo = gun.ammo,
+                magazine = spec.magazine,
+                fireIntervalMs = spec.fireIntervalMs,
+                shotgunSpread = spec.effect == WeaponEffect.SPREAD,
                 eliminations = 0,
-                seconds = null,
+                seconds = 0,
                 status = when (val camera = status) {
                     is CameraStatus.Failed -> camera.reason
                     CameraStatus.Starting -> "Starting camera…"
                     CameraStatus.Streaming -> modelStatus.ifBlank {
-                        if (ammo == 0 && !reloading) "Reload to keep shooting" else null
+                        feedback ?: if (live == ReticleResult.STALE) "Waiting for a clear picture…" else null
                     }
                 },
-                reloading = reloading,
+                reloading = gun.reloading,
                 reticle = live,
                 protected = false,
-                firingAllowed = ready && !reloading,
+                firingAllowed = canAim,
                 hitEvent = hit,
                 mirrored = settings.mirrored,
                 sight = sight,
                 aim = aim,
                 aiming = aiming,
-                canAim = ready && !reloading,
+                canAim = canAim,
                 onAim = { wantsAim = !wantsAim },
                 onFire = {
-                    if (ammo > 0 && generation != null && rounds.fire(Unit, SystemClock.elapsedRealtimeNanos(), generation)) {
-                        ammo--
+                    if (generation != null && gun.fire()) {
+                        rounds.fire(Unit, SystemClock.elapsedRealtimeNanos(), generation, spec.spacingNanos)
                         shot++
                         waiting = rounds.size
                     }
                 },
-                onReload = {
-                    if (ammo < Magazine) {
-                        wantsAim = false
-                        reloadEnd = SystemClock.elapsedRealtime() + 2_000
+                onReload = gun::reload,
+                onMenu = onBack,
+                hudLayout = settings.hudLayout,
+                reloadDeadlineMs = gun.reloadEnd,
+                reloadDurationMs = spec.reloadMs,
+                reloadEnabled = ready && gun.canReload,
+                trainingHeader = {
+                    TrainingHudHeader(settings, onBack, onRange, cameraMode = true, choose = chooseGun) {
+                        HudPill(padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)) {
+                            Text("Camera practice", color = AltPalette.WarmOffWhite,
+                                style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 },
-                onMenu = null,
             )
-            HudPill(
-                modifier = Modifier.safeDrawingPadding().padding(14.dp),
-                padding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-            ) { BackLinkButton(onClick = onBack) }
         }
     }
 }
 
-private const val Magazine = 25
+private fun logTiming(model: String, output: LocalObservation, arrivedAt: Long, delivered: Long) {
+    val timing = output.timing ?: return
+    val camera = arrivedAt - output.sceneTimeNanos
+    val parts = listOf(
+        "age" to delivered - output.sceneTimeNanos,
+        "before_analysis" to timing.beforeAnalysisNanos,
+        "camera" to camera,
+        "transform" to timing.beforeAnalysisNanos - camera,
+        "preprocess" to timing.preprocessNanos,
+        "inference" to output.inferenceNanos,
+        "decode" to timing.decodeNanos,
+        "appearance" to timing.appearanceNanos,
+        "delivery" to delivered - output.completedAtNanos,
+    ).joinToString(" ") { (name, nanos) -> "${name}_us=${nanos / 1_000}" }
+    val clock = if (timing.captureTimestampKnown) "capture" else "arrival"
+    Log.d("CameraTiming", "$model native=${timing.nativePacking} clock=$clock $parts people=${output.masks.size}")
+}

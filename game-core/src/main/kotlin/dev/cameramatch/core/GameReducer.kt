@@ -88,12 +88,12 @@ object GameReducer {
                         player.respawnAt == due -> {
                             val life = player.lifeId + 1
                             update(player.copy(
-                                lifeId = life, hp = 100, ammo = MAGAZINE, nextFireAt = due,
+                                lifeId = life, hp = 100, ammo = player.weapon.magazine, nextFireAt = due,
                                 respawnAt = null, protectedUntil = due + PROTECTION_MS,
                             ))
                             event(EventKind.RESPAWNED, due, player.slot, lifeId = life)
                         }
-                        player.reloadUntil == due -> update(player.copy(ammo = MAGAZINE, reloadUntil = null))
+                        player.reloadUntil == due -> update(player.copy(ammo = player.weapon.magazine, reloadUntil = null))
                         player.protectedUntil == due -> update(player.copy(protectedUntil = null))
                     }
                 }
@@ -106,6 +106,7 @@ object GameReducer {
             return when (command) {
                 is Command.Shot -> shot(player, command, now)
                 is Command.Reload -> reload(player, command, now)
+                is Command.SelectWeapon -> selectWeapon(player, command, now)
                 is Command.Ready -> ready(player, command, now)
                 is Command.CalibrationStatus -> calibrate(player, command, now)
                 is Command.Configure -> configure(player, command, now)
@@ -208,17 +209,18 @@ object GameReducer {
             if (player.ammo == 0) return reject(Reason.EMPTY, player)
             if (now < player.nextFireAt - EARLY_TOLERANCE_MS) return reject(Reason.TOO_EARLY, player)
 
+            val spec = player.weapon
             val remaining = player.ammo - 1
             var shooter = player.copy(
                 ammo = remaining,
-                nextFireAt = maxOf(now, player.nextFireAt) + FIRE_INTERVAL_MS,
-                reloadUntil = if (remaining == 0) now + RELOAD_MS else null,
+                nextFireAt = maxOf(now, player.nextFireAt) + spec.fireIntervalMs,
+                reloadUntil = if (remaining == 0) now + spec.reloadMs else null,
                 protectedUntil = null,
                 acceptedShots = player.acceptedShots + 1,
             )
             val target = eligibleTarget(player, command.target)
             if (target != null) {
-                val health = (target.hp - 20).coerceAtLeast(0)
+                val health = (target.hp - spec.damage).coerceAtLeast(0)
                 shooter = shooter.copy(confirmedHits = shooter.confirmedHits + 1)
                 event(EventKind.DAMAGE, now, player.slot, target.slot, target.lifeId, health)
                 if (health == 0) {
@@ -229,7 +231,17 @@ object GameReducer {
                     ))
                     event(EventKind.ELIMINATED, now, player.slot, target.slot, target.lifeId)
                 } else {
-                    update(target.copy(hp = health))
+                    val concussedNextFire = if (spec.effect == WeaponEffect.CONCUSS) {
+                        maxOf(now, target.nextFireAt) + WeaponEffect.CONCUSS_MS
+                    } else {
+                        target.nextFireAt
+                    }
+                    val jammedReload = if (spec.effect == WeaponEffect.JAM && target.reloadUntil != null) {
+                        target.reloadUntil + WeaponEffect.JAM_MS
+                    } else {
+                        target.reloadUntil
+                    }
+                    update(target.copy(hp = health, nextFireAt = concussedNextFire, reloadUntil = jammedReload))
                 }
             }
             update(shooter)
@@ -248,10 +260,19 @@ object GameReducer {
         private fun reload(player: PlayerState, command: Command.Reload, now: Long): Reply {
             val failure = fireControlReason(player, command.shooterLifeId)
             if (failure != null) return reject(failure, player)
-            if (player.ammo == MAGAZINE) return reject(Reason.MAGAZINE_FULL, player)
-            val reloading = player.copy(reloadUntil = now + RELOAD_MS)
+            val spec = player.weapon
+            if (player.ammo == spec.magazine) return reject(Reason.MAGAZINE_FULL, player)
+            val reloading = player.copy(reloadUntil = now + spec.reloadMs)
             update(reloading)
             return accept(reloading)
+        }
+
+        private fun selectWeapon(player: PlayerState, command: Command.SelectWeapon, now: Long): Reply {
+            if (state.phase != Phase.LOBBY && state.phase != Phase.RESULTS) return reject(Reason.WRONG_PHASE, player)
+            val updated = player.copy(weapon = command.weapon, ammo = command.weapon.magazine, reloadUntil = null)
+            update(updated)
+            if (state.phase == Phase.LOBBY) event(EventKind.LOBBY_CHANGED, now, player.slot)
+            return accept(updated)
         }
 
         private fun fireControlReason(player: PlayerState, lifeId: Long): Reason? = when {
@@ -270,7 +291,10 @@ object GameReducer {
                 matchId = state.matchId + 1, phase = Phase.LOBBY,
                 players = state.players.filterValues { !it.departed }.mapValues {
                     val old = it.value
-                    PlayerState(old.slot, old.team, connected = old.connected, reservedUntil = old.reservedUntil)
+                    PlayerState(
+                        old.slot, old.team, ammo = old.weapon.magazine,
+                        connected = old.connected, reservedUntil = old.reservedUntil, weapon = old.weapon,
+                    )
                 },
                 pausedAt = null, hostSuspendedUntil = null, endReason = null,
             )
