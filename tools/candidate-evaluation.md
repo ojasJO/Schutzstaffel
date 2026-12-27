@@ -2,7 +2,23 @@
 
 ## Decision
 
-Keep the bundled MIT-licensed `yolact-edge.tflite` (`550x550` INT8) on standalone LiteRT (`com.google.ai.edge.litert:litert:1.4.1`) with the 100 ms freshness gate (`maxAgeNanos = 100_000_000L`) in production. Do **not** switch production to BlazePose Lite, Selfie Segmentation, or stock MediaPipe Tasks SDK:
+The app uses [RTMDet-Ins tiny on NCNN](person-model.md). In 200 public photos with several people, each model was asked who stands at a chosen point:
+
+| Model | Licence of the weights | Right person | Wrong person | Nobody found |
+| --- | --- | ---: | ---: | ---: |
+| YOLACT-Edge 550x550 | MIT | 78.6% | 7.9% | 13.5% |
+| YOLO26n-seg 320x320 | AGPL-3.0 or paid | 88.8% | 1.4% | 9.8% |
+| **RTMDet-Ins tiny 512x224** | Apache-2.0 | **93.7%** | 1.9% | **4.3%** |
+
+RTMDet takes 37 ms with four threads and 63 ms with two on the desktop used for this test. Its speed on real phones has not been measured.
+
+YOLO26n-seg gives slightly fewer wrong answers and is faster, but AGPL-3.0 weights inside the app would require publishing the whole app under AGPL-3.0 or buying a licence. This project has not chosen that.
+
+The rest of this file is the earlier evaluation. Links to removed tools open the last version that had them.
+
+## Earlier decision
+
+YOLACT-Edge (`yolact-edge.tflite`, `550x550` INT8, MIT) stayed on standalone LiteRT with the 100 ms freshness gate. BlazePose Lite, Selfie Segmentation and the stock MediaPipe Tasks SDK were rejected:
 
 - Stock MediaPipe Tasks SDK includes telemetry and is disqualified.
 - Selfie Segmentation and DeepLabV3 produce single-class semantic masks rather than per-person instance masks, breaking multi-person ambiguity rejection (`ReticleResult.AMBIGUOUS`) and per-person torso isolation (`GroupAppearance`).
@@ -46,9 +62,9 @@ In Camera check, the initial queued frame was 6189 ms old during GPU setup. Acro
 
 ## Smaller inputs from the same weights
 
-The analysis crop on the M55 is about 1280x590. Fitting it into a 550x550 square leaves more than half of the input as padding. The network is fully convolutional, so [`resize_yolact.py`](resize_yolact.py) can derive a wide input from the pinned weights without retraining. The weights, class list and license stay the same. Only size-dependent constants change. The tool first rebuilds the 550x550 constants and refuses to continue if any value differs from the pinned file.
+The analysis crop on the M55 is about 1280x590. Fitting it into a 550x550 square leaves more than half of the input as padding. The network is fully convolutional, so [`resize_yolact.py`](https://github.com/ojasJO/Schutzstaffel/blob/3463df4/tools/resize_yolact.py) can derive a wide input from the pinned weights without retraining. The weights, class list and license stay the same. Only size-dependent constants change. The tool first rebuilds the 550x550 constants and refuses to continue if any value differs from the pinned file.
 
-These desktop figures use LiteRT 2.5.0 with two CPU threads. The accuracy columns come from [`compare_profiles.py`](compare_profiles.py), which pastes two public photos into 144 synthetic 1280x590 frames. Each column gives the share of the visible body that registers when the person fills that fraction of the frame height.
+These desktop figures use LiteRT 2.5.0 with two CPU threads. The accuracy columns come from [`compare_profiles.py`](https://github.com/ojasJO/Schutzstaffel/blob/3463df4/tools/compare_profiles.py), which pastes two public photos into 144 synthetic 1280x590 frames. Each column gives the share of the visible body that registers when the person fills that fraction of the frame height.
 
 | Input | Compute | Desktop inference (ms) | 1.10 | 0.80 | 0.56 | 0.42 | 0.35 | 0.28 | Bust | More than one person reported |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -171,5 +187,5 @@ On the same phone, CameraX `camera_us` shows a ~100–115 ms floor even at `192x
 
 ### Licensing boundary
 
-Production builds currently remain on the bundled **MIT-licensed** `yolact-edge.tflite` while YOLO26 GPU/Vulkan and real-room/5-minute thermal qualification are completed. Ultralytics YOLO26 weights and derived exports carry **AGPL-3.0 / Enterprise** terms (compatible if the full repository/app is distributed under AGPL-3.0).
+YOLO26 was removed from the app in favour of RTMDet-Ins (Apache-2.0). Ultralytics YOLO26 weights and derived exports carry **AGPL-3.0 / Enterprise** terms (compatible if the full repository/app is distributed under AGPL-3.0).
 

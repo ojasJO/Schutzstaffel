@@ -26,11 +26,15 @@ The first release candidate is a complete two-player game over both transports. 
 
 ### Deliberate exclusions
 
-No armor, inventory, grenades, healing, special powers, minimap, zoom, headshot multiplier, voice chat, ranked play, advertising, progression or host migration. World-anchored grenades and proximity effects would require a separate shared spatial model. A decorative weapon attached to the viewport needs no plane detection or AR session.
+No armor, inventory, grenades, healing, special powers, minimap, headshot multiplier, voice chat, ranked play, advertising, progression or host migration. World-anchored grenades and proximity effects would require a separate shared spatial model. A decorative weapon attached to the viewport needs no plane detection or AR session.
 
-### Cosmetic gun collection
+### Guns and customization
 
-A player can choose a rifle, submachine gun, pistol, revolver, shotgun, sniper rifle or the original projector from the home screen. The choice is saved on that phone and can be changed between matches. It changes the model, animation and sound only. Every gun uses the damage, fire interval, magazine and reload time in section 3. The choice is not sent to the room, so other players and the authority never see it. Guns with different rules would need agreement on balance and a protocol change.
+A player can choose a rifle, carbine, submachine gun, pistol, revolver, shotgun, sniper rifle or the original projector from the home screen. Each gun has its own damage, fire interval, magazine and reload time, listed in section 3. The room receives the chosen gun and enforces its numbers.
+
+Each gun can have a skin, a silencer or compensator, and iron sights, a red dot, a holographic sight or a 3x scope. These parts are saved on the phone and never sent to the room. They change looks, sound and zoom, and never damage, fire rate or reload time.
+
+The sight button zooms the camera. The scope gives 3x on every gun and the other sights give 1.5x, so no gun sees further than another. The person model receives the same zoomed picture.
 
 ## 2. Player flow and interface
 
@@ -66,17 +70,28 @@ White reticle means no valid target. Small inward brackets indicate a locally el
 | Roster | Duel 2, FFA 3–8, teams 2v2 to 4v4 with balanced sides |
 | Duration | 5 minutes, selectable 3, 5 or 10 |
 | Health | 100 integer units |
-| Weapon | One automatic hitscan weapon, no random spread or range falloff. Seven cosmetic guns share these rules |
-| Damage | 20 per confirmed hit, capped at remaining health |
-| Fire interval | 200 ms, first round immediate |
-| Magazine | 25, unlimited reserve |
-| Reload | 2 seconds, manual or automatic when empty |
+| Weapon | Eight automatic hitscan guns, no random spread or range falloff. See the table below |
+| Damage | Per confirmed hit, capped at remaining health |
+| Fire interval | First round immediate |
+| Magazine | Unlimited reserve |
+| Reload | Manual, or automatic when empty |
 | Respawn | 5 seconds, full health and magazine |
 | Protection | Up to 3 seconds after respawn, ends on first accepted shot |
 | Friendly fire | Disabled, fired rounds still count |
 | Victory | Highest eliminations at timeout, equal leaders share a draw |
 
-Five hits eliminate a full-health player. The ideal time from first to fifth shot is 800 ms. A full magazine fires its last round at 4.8 seconds. The earliest following round is at 6.8 seconds after automatic reload. Use those values in deterministic tests.
+| Gun | Damage | Fire interval | Magazine | Reload | Effect on a hit |
+|---|---|---|---|---|---|
+| Rifle | 20 | 200 ms | 25 | 2.0 s | None |
+| Carbine | 17 | 160 ms | 30 | 1.9 s | None |
+| Submachine gun | 12 | 100 ms | 32 | 1.8 s | None |
+| Pistol | 20 | 180 ms | 15 | 1.3 s | None |
+| Revolver | 35 | 420 ms | 6 | 2.2 s | None |
+| Shotgun | 50 | 700 ms | 6 | 2.4 s | None |
+| Sniper rifle | 75 | 1050 ms | 5 | 2.6 s | Delays the target's next shot by 0.4 s |
+| Projector | 18 | 190 ms | 20 | 1.7 s | Delays the target's reload by 0.3 s |
+
+`WeaponSpec.kt` holds these numbers. Its stagger, flinch and spread effects are names only. The shotgun draws a wide ring, but a round still needs the centre of the reticle on the opponent. With the rifle, five hits eliminate a full-health player and the ideal time from first to fifth shot is 800 ms. A full magazine fires its last round at 4.8 seconds. The earliest following round is at 6.8 seconds after automatic reload. Use those values in deterministic tests.
 
 - Room lifecycle follows Lobby → Calibration → Countdown → Active → Results → Closed. A rematch returns to Lobby. A LAN host shutdown or unrecoverable outage can enter Aborted.
 - Player lifecycle follows Joining → Ready → Alive → Eliminated → Protected → Alive. Protected players can fire. A separate connectivity flag prevents disconnected clients from submitting inputs.
@@ -117,7 +132,7 @@ A mask answers which pixels look like a person. A local track links observations
 
 ### Duel
 
-In a controlled play area containing only the participants, assign the one unambiguous visible opponent to the other slot. If multiple people appear, suspend hit attribution. A lone bystander, a mirror or an image on a screen can still trigger a false match. A private area is a real constraint of this simplified mode.
+Before the first round each player scans the opponent. The phone keeps the colours of the opponent's clothing in memory and treats everybody else as a stranger. A round that reaches a stranger, or a person standing in front of the opponent, is a miss. Without a scan, one unambiguous visible person counts as the opponent, and a round is a miss if the reticle is ambiguous. People in near-identical clothes, a mirror or an image on a screen can still cause a false match, so a private area remains the best place to play.
 
 ### Group play without sending appearance data
 

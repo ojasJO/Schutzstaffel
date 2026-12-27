@@ -95,7 +95,9 @@ See [delivery evidence and audit limits](DELIVERY.md) and the [clean CI run](htt
 
 ## Follow-up work without phones
 
-The 100 ms observation gate stays in force. All 57 measured Galaxy M55 observations and all 73 OnePlus Nord 3 5G observations missed it. On the OnePlus, median observation age at analysis start was already about 112 ms. Measure capture-to-analysis delay and benchmark accelerated inference end to end. The 320-pixel YOLO26n-seg export is a desktop candidate for further evaluation. See the [candidate notes](tools/candidate-evaluation.md).
+This section records work that is finished. Duels now judge a shot on the frame the player saw, and [RTMDet-Ins on NCNN](tools/person-model.md) is the person model.
+
+The 100 ms observation gate applied at the time. All 57 measured Galaxy M55 observations and all 73 OnePlus Nord 3 5G observations missed it. On the OnePlus, median observation age at analysis start was already about 112 ms. Measure capture-to-analysis delay and benchmark accelerated inference end to end. The 320-pixel YOLO26n-seg export is a desktop candidate for further evaluation. See the [candidate notes](tools/candidate-evaluation.md).
 
 1. Keep lobby commands in sequence when the roster changes. Exercise stale Configure and Start requests, cached retries, and the next valid command through the production room protocol. The authority should validate the roster revision inside its single writer.
 2. Keep the camera error and readiness state tied to the active preview generation. When analysis recovers, clear the previous failure only after the new preview produces an observation. Discard queued UI updates from invalidated previews.
@@ -128,8 +130,8 @@ Use these contracts throughout the milestones. Bracketed numbers refer to the im
 | Camera | CameraX Preview, PreviewView, ImageAnalysis, common ViewPort and UseCaseGroup [9,10] |
 | Rendering | Filament Android, gltfio, one animated GLB from Blender, transparent overlay [11] |
 | HUD | Compose Canvas for reticle and bars. Keep per-frame animation separate from lobby state |
-| Inference | Bundled LiteRT Kotlin runtime, compiled model where supported, CPU reference path and measured GPU option [5] |
-| Model | Benchmark a nano instance segmenter such as YOLO26n-seg exported to LiteRT. Keep person detections only [6,7] |
+| Inference | NCNN on the CPU through a small JNI layer [5] |
+| Model | RTMDet-Ins tiny under Apache-2.0, reduced to the person class [6]. YOLO26n-seg was measured but its weights are AGPL-3.0 [7] |
 | Tracking | Kotlin implementation of short-lived box association using motion and overlap, informed by ByteTrack [8] |
 | Appearance | Masked torso colour histograms first. Optional mobile appearance encoder after measured need |
 | Native helpers | Add C++ via JNI or OpenCV only if profiling identifies preprocessing or tracking bottlenecks |
@@ -149,7 +151,7 @@ Use one rendering engine. Do not introduce a separate OpenGL renderer for HUD ef
 |---|---|
 | :app | Android entry point, permissions, navigation, dependency wiring |
 | :camera | CameraX binding, frame leases, geometry and timestamps |
-| :vision | LiteRT, preprocessing, mask decoder, tracking and enrollment |
+| :vision | NCNN, preprocessing, mask decoder, tracking and enrollment |
 | :presentation | Filament, HUD, feedback, touch and accessibility |
 | :protocol | Protobuf schemas, generated messages and compatibility fixtures |
 | :game-core | Pure Kotlin rules, state transitions, deadlines and scoring |
@@ -169,13 +171,13 @@ Build an Android debug APK for hardware testing, a signed release bundle for dis
 
 ### Frame ownership
 
-Bind the rear main lens in landscape with a common preview and analysis crop. Request 1280×720 preview at 30 FPS and a smaller analysis stream such as 640×360. Inspect actual selected dimensions and crop rectangles. Disable automatic lens switching and digital zoom where feasible. Avoid independent stabilization or mirroring that changes alignment.
+Bind the rear main lens in landscape with a common preview and analysis crop. Request 1280×720 preview at 30 FPS and a smaller analysis stream such as 640×360. Inspect actual selected dimensions and crop rectangles. Zoom only through the camera's own zoom control, up to 3x, so the preview and the analysis show the same picture. Avoid independent stabilization or mirroring that changes alignment.
 
 Use ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST with one analyzer and one inference in flight. Drop work when busy. Copy needed pixels into a reusable owned buffer before closing the ImageProxy, or hold it until synchronous consumption completes. Always close it in a finally block. Avoid converting every camera frame to JPEG or allocating a Bitmap for every analysis pass. Handle YUV row stride, pixel stride, rotation, colour range and padding explicitly. Never feed the composited weapon or HUD into the model.
 
 ### Model pipeline
 
-1. Rotate and crop the analysis buffer to the agreed orientation. Letterbox into a fixed tensor, initially 320×320, with a 416×416 comparison build. Save scale and padding per frame.
+1. Rotate and crop the analysis buffer to the agreed orientation. Letterbox into the model's fixed 512×224 input. Save scale and padding per frame.
 2. Apply the exact input normalization or quantization specified by the exported tensor. Run inference locally. Compare float, FP16 and calibrated INT8 on representative devices.
 3. Decode using the exported graph's actual tensor shapes, class order and output semantics. Apply suppression only if the graph requires it. Filter person predictions, reconstruct individual masks and undo padding. Reconstruct masks only for candidates needed for tracking, identification or reticle testing.
 4. Associate visible detections with local tracks. Compute appearance from the original camera pixels inside the torso mask. Publish immutable results with frame ID, camera timestamp, transform version, confidence and local track ID.
@@ -195,7 +197,7 @@ Capture input on a monotonic clock. Camera capture, analysis completion and actu
 
 For the prototype, select the newest completed observation consistent with the estimated displayed frame. Start with a 100 ms maximum age and reject observations after rapid pans or transform changes. If stale, the shot consumes ammo and has no target. Never wait indefinitely for a later frame or reuse a future observation to grant damage. For sustained automatic fire, re-evaluate every round. Track age-related misses separately. At 10 inferences per second the interval alone is 100 ms, so low-end devices may fail the freshness gate. Tune with replay measurements before widening it.
 
-Debug builds that use a derived model size test a different rule for duels. A shot waits at most 500 ms for the frame nearest the displayed scene, and that frame must be within 100 ms of the scene and no newer than the shot. The [delayed hit notes](tools/yolact-model.md#delayed-hits-in-debug-builds) give the details. The rule above still governs release builds.
+Duels use a different rule, because no measured phone meets 100 ms. A shot waits at most 500 ms for the frame nearest the displayed scene, and that frame must be within 100 ms of the scene and no newer than the shot. The rule above still governs group modes. The first trials are in the [development log](DEVELOPMENT.md#delayed-hits-for-slow-phones).
 
 ## D. Hosting, discovery and deployment
 
@@ -271,7 +273,7 @@ At eight players and five rounds per second the maximum ordinary input rate is 4
 
 Compose the display in three layers. CameraX owns the background. Filament renders a transparent, screen-relative first-person weapon with a fixed perspective and no real-world anchoring. Compose draws the topmost HUD and touch regions. Prototype a compatible PreviewView texture-backed path with a translucent renderer surface and verify z-order, alpha, rotation, latency and surface recreation across manufacturers. If compositing costs too much, retain the animated sprite option or implement a single custom compositor.
 
-Bundle one GLB per gun in the cosmetic collection. Every GLB has the same Idle, Fire and Reload clips, so one renderer shows all of them and holds one model in memory at a time. Fire clips fit within the 200 ms shot interval. Reload clips last exactly 2 seconds, and their sounds are scheduled from the same deadline. Reuse CC0 models and sounds, and list each file in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The release audit rejects models and sounds that are not listed.
+Bundle one GLB per gun, plus one per sight and muzzle device. Every gun has the same Idle, Fire and Reload clips, so one renderer shows all of them. Reload clips last 2 seconds and are played at the speed that matches the gun's own reload time. Reuse openly licensed models and sounds, and list each file in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The release audit rejects models, pictures and sounds that are not in the repository.
 
 Start with a shared material, baked textures and simple lighting. Align reload progress with the authoritative deadline and cancel clips on death. Small damped cosmetic recoil and gyro sway affect only the weapon. No virtual aim offset. Pool muzzle particles. Preload short audio samples and avoid camera-frame work on the UI thread.
 
@@ -306,8 +308,8 @@ On pause, release camera, audio focus, stale detections and input state. On resu
 2. [Phone flash-based tag product listing](https://apps.apple.com/in/app/flash-tag-ar/id1343499972) · Alternative optical interaction.
 3. [ML Kit selfie segmentation](https://developers.google.com/ml-kit/vision/selfie-segmentation) · Foreground confidence mask.
 4. [ML Kit pose detection](https://developers.google.com/ml-kit/vision/pose-detection) · Single-person limitation.
-5. [Google LiteRT](https://github.com/google-ai-edge/LiteRT) · Edge runtime and Android examples.
-6. [Ultralytics instance segmentation](https://docs.ultralytics.com/tasks/segment/) and [LiteRT export](https://docs.ultralytics.com/integrations/litert) · Model output and conversion.
+5. [NCNN](https://github.com/Tencent/ncnn) · Neural network runtime for phones.
+6. [RTMDet](https://github.com/open-mmlab/mmdetection/tree/v3.3.0/configs/rtmdet) · Model, weights and paper.
 7. [Ultralytics licensing](https://www.ultralytics.com/license) · Distribution options.
 8. [ByteTrack reference implementation](https://github.com/FoundationVision/ByteTrack) · Detection association.
 9. [CameraX image analysis](https://developer.android.com/media/camera/camerax/analyze) and [ImageInfo](https://developer.android.com/reference/androidx/camera/core/ImageInfo) · Frame handling.
