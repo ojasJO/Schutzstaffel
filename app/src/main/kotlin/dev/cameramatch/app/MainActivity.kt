@@ -30,6 +30,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -220,6 +222,7 @@ private fun GameShell(
                     Route.Guide -> HowToPlayScreen(onBack = goHome)
                     Route.Settings -> SubScreenFrame(
                         title = stringResource(R.string.settings),
+                        centered = true,
                         onBack = goHome,
                     ) {
                         GameSettingsPanel(activity)
@@ -255,6 +258,7 @@ private fun AltPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifi
 private fun HowToPlayScreen(onBack: () -> Unit) {
     SubScreenFrame(
         title = stringResource(R.string.how_to_play),
+        centered = true,
         onBack = onBack,
     ) {
         BoxWithConstraints(
@@ -262,7 +266,9 @@ private fun HowToPlayScreen(onBack: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             val wide = maxWidth >= 560.dp
-            val imageHeight = if (wide) 88.dp else 120.dp
+            val imageHeight = if (wide) {
+                (((maxWidth - 24.dp) / 3 - 20.dp) * 0.75f).coerceAtMost((maxHeight - 90.dp).coerceAtLeast(70.dp))
+            } else ((maxWidth - 20.dp) * 0.75f).coerceAtMost(200.dp)
             val cards: @Composable (Modifier) -> Unit = { m ->
                 GuideCard(
                     modifier = m,
@@ -273,8 +279,8 @@ private fun HowToPlayScreen(onBack: () -> Unit) {
                         Image(
                             painter = painterResource(R.drawable.art_aim),
                             contentDescription = "Holding a phone horizontally to aim",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     },
                 )
@@ -289,8 +295,8 @@ private fun HowToPlayScreen(onBack: () -> Unit) {
                         Image(
                             painter = painterResource(R.drawable.art_cover),
                             contentDescription = "Crouching behind a sofa for cover",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     },
                 )
@@ -305,8 +311,8 @@ private fun HowToPlayScreen(onBack: () -> Unit) {
                         Image(
                             painter = painterResource(R.drawable.art_respawn),
                             contentDescription = "Respawning inside a golden halo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     },
                 )
@@ -323,7 +329,7 @@ private fun HowToPlayScreen(onBack: () -> Unit) {
                 }
             } else {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     cards(Modifier.fillMaxWidth())
@@ -357,7 +363,6 @@ private fun GuideCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(imageHeight)
-                    .clip(RoundedCornerShape(12.dp))
                     .background(AltPalette.WarmElevated),
             ) {
                 visual()
@@ -382,16 +387,17 @@ internal fun SubScreenFrame(
     subtitle: String? = null,
     onBack: () -> Unit,
     trailingAction: (@Composable () -> Unit)? = null,
+    centered: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(start = 24.dp, end = 24.dp, top = if (centered) 20.dp else 8.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            MenuScreenHeader(title, onBack, trailingAction = trailingAction)
+            MenuScreenHeader(title, onBack, trailingAction = trailingAction, centered = centered)
             if (subtitle != null) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = AltPalette.SoftInkMuted)
             }
@@ -407,24 +413,40 @@ internal fun MenuScreenHeader(
     title: String,
     onBack: () -> Unit,
     trailingAction: (@Composable () -> Unit)? = null,
+    centered: Boolean = false,
 ) {
     val backLabel = stringResource(R.string.back)
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)
+    val back: @Composable (Modifier) -> Unit = { modifier ->
+        IconButton(onClick = onBack, modifier = modifier.size(48.dp)
             .semantics { contentDescription = backLabel }) {
             BackChevronIcon(size = 20.dp)
         }
+    }
+    val titleText: @Composable (Modifier) -> Unit = { modifier ->
         Text(
             title,
             style = MaterialTheme.typography.headlineMedium,
             color = AltPalette.WarmOffWhite,
-            modifier = Modifier.weight(1f).semantics { heading() },
+            textAlign = if (centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
+            modifier = modifier.semantics { heading() },
         )
-        trailingAction?.invoke()
+    }
+    if (centered) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            titleText(Modifier.align(Alignment.Center).padding(horizontal = if (trailingAction == null) 56.dp else 112.dp))
+            back(Modifier.align(Alignment.CenterStart))
+            if (trailingAction != null) Box(Modifier.align(Alignment.CenterEnd)) { trailingAction() }
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            back(Modifier)
+            titleText(Modifier.weight(1f))
+            trailingAction?.invoke()
+        }
     }
 }
 
@@ -505,7 +527,7 @@ internal fun CameraPermissionCard(
                 )
                 CameraPermission.Settings -> OutlinedButton(
                     onClick = openSettings,
-                    shape = RoundedCornerShape(999.dp),
+                    shape = TacticalActionShape,
                     border = BorderStroke(1.dp, AltPalette.WarmOffWhite),
                     modifier = Modifier.heightIn(min = if (compact) 40.dp else 44.dp),
                 ) {
