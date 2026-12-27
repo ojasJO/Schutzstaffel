@@ -1,5 +1,33 @@
 # Development log
 
+## Range controls and combat feedback
+
+The shotgun inserts one shell every 520 ms in practice and the shared room authority. An accepted shot interrupts a reload when a shell is loaded. The HUD keeps the ammunition count visible during reloads. The Range starts with a stationary target and offers a moving-target toggle and session reset. Shotgun and sniper firing cue sequences use the existing pump and bolt samples. The SMG recovers between shots with a shorter firing animation. Camera practice and multiplayer use the same HUD and provide a short tracking-recovery hint. Duel rematches can reuse a saved scan after player confirmation. Group calibration rules still apply.
+
+```powershell
+.\gradlew.bat --offline --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx1700m -XX:ActiveProcessorCount=4 -XX:+UseSerialGC" "-Pkotlin.compiler.execution.strategy=in-process" :app:assembleDebug :app:testDebugUnitTest :presentation:testDebugUnitTest :vision:testDebugUnitTest :game-core:test :authority:test :transport:test :simulation:test :dedicated:test --console=plain
+```
+
+Build and test tasks passed. Installed and launched on the OnePlus Nord 3 running Android 16. The Range UI showed the moving target mode, reset cleared the target and accuracy, a shotgun shot reduced ammunition from six to five, and a reload restored it to six. Two-phone LAN rematch verification and listening checks are pending.
+
+## Weapon handling and firing cues
+
+The seven weapons use distinct downloaded firing samples. Shotgun and Sniper shots include pump and bolt cues. Semi-automatic weapons consume one shot per tap. Saved loadouts normalize unsupported attachments. The shotgun spread sampler preserves the center-bystander check and only awards one hit. Group attribution remains center-based.
+
+The debug APK installed and launched on the OnePlus Nord 3. The app, presentation, vision, and game-core unit suites passed with:
+
+```powershell
+.\gradlew.bat --offline --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx1700m -XX:ActiveProcessorCount=4 -XX:+UseSerialGC" "-Pkotlin.compiler.execution.strategy=in-process" :app:assembleDebug :app:testDebugUnitTest :presentation:testDebugUnitTest :vision:testDebugUnitTest :game-core:test --console=plain
+```
+
+## Weapon audio
+
+Standard shots use the seven downloaded fc-weapons clips. Suppressed shots use six Freesound clips converted with FFmpeg. All 13 Ogg clips decoded successfully. The Projector, its model and thumbnail, and its dedicated sounds were removed. Saved Projector selections fall back to Rifle, and its old wire ID is reserved. Playback on a phone still needs a listening check.
+
+```powershell
+.\gradlew.bat --offline --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx1700m -XX:ActiveProcessorCount=4 -XX:+UseSerialGC" "-Pkotlin.compiler.execution.strategy=in-process" :app:assembleDebug :presentation:testDebugUnitTest :app:testDebugUnitTest --console=plain
+```
+
 ## Home stage and guide layout
 
 The Home stage follows the supplied diagonal layout with stacked actions, icon-only guide and Settings controls, and a dedicated current loadout strip. Guide and Settings headings are centered. The guide fits the full 4:3 illustrations without cropping.
@@ -14,7 +42,7 @@ Entries describe the project at the time they were written, newest first. Links 
 
 ## Guns, scope, crowds and the new home screen
 
-**Guns.** Eight guns use textured models with skins, muzzle devices and sights. Each gun keeps its own setup on the phone. A setup changes looks, sound and zoom. Damage, fire rate, magazine and reload come from `WeaponSpec` and are enforced by the room. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the sources and changes, and Settings shows the credits.
+**Guns.** Seven guns use textured models with skins, muzzle devices and sights. Each gun keeps its own setup on the phone. A setup changes looks, sound and zoom. Damage, fire rate, magazine and reload come from `WeaponSpec` and are enforced by the room. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the sources and changes, and Settings shows the credits.
 
 **Scope.** The sight button zooms the camera itself, so the person model also sees the enlarged picture. Iron sights, the red dot and the holographic sight give 1.5x and the scope gives 3x on every gun. A phone that cannot zoom that far stops at its own limit.
 
@@ -99,7 +127,7 @@ The integration branch starts from `3261aa7`. The standalone prototype used a di
 
 The client keeps the existing CameraX viewport, YOLACT model, observation ring, 100 ms freshness check, and calibration gate. Both hosting modes still enter RoomHub and RoomAuthority through the existing Protobuf contract. The presentation module receives local shot IDs, confirmed damage IDs, the reload deadline and device preferences. It receives no camera frames or room credentials.
 
-Eight guns are checked in under `presentation/src/main/assets/guns`. The original projector and its four sounds come from `python presentation/tools/generate_projector.py`, which needs only Python 3.11. `presentation/tools/import_guns.py` rebuilds the other seven and lists the files it needs, `make_skins.py` then paints their finishes, and `make_light.py` makes the light they reflect. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) gives the sources and licences.
+Seven guns are checked in under `presentation/src/main/assets/guns`. `presentation/tools/import_guns.py` rebuilds them and lists the files it needs, `make_skins.py` then paints their finishes, and `make_light.py` makes the light they reflect. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) gives the sources and licences.
 
 To add a gun, give it the clips Idle, Fire (at most 180 ms) and Reload (2 seconds), add it to `Gun.kt` with its sound times, give it stats in `WeaponSpec` and a wire type, and list its files in the notices. `GunTest` checks the clips, and the release audit checks the notices. The earlier Blender experiment in `generate_assets.py` produces separate assets.
 
