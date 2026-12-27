@@ -1,5 +1,15 @@
 # Development log
 
+## Home stage and guide layout
+
+The Home stage follows the supplied diagonal layout with stacked actions, icon-only guide and Settings controls, and a dedicated current loadout strip. Guide and Settings headings are centered. The guide fits the full 4:3 illustrations without cropping.
+
+On the API 37 x86_64 emulator, the guide, Settings, and Change gun controls opened their screens. The final spacing build removed the multiplayer eyebrow and reopened Home after the guide check. Android build, lint, and unit tests passed before the final spacing adjustment. The final APK was rebuilt with:
+
+```powershell
+.\gradlew.bat --offline --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx1400m -XX:ActiveProcessorCount=2 -XX:+UseSerialGC" "-Pkotlin.compiler.execution.strategy=in-process" "-Pkotlin.incremental=false" :app:assembleDebug --console=plain
+```
+
 Entries describe the project at the time they were written, newest first. Links to removed files open the last version that had them.
 
 ## Guns, scope, crowds and the new home screen
@@ -27,6 +37,8 @@ The follow-up menu pass gave Play Together visual priority, kept utility navigat
 On the API 37 x86_64 emulator, the debug APK opened Home, How to Play, Settings, the weapon picker, virtual Range, Camera Practice, and the LAN lobby. A Pistol hit reduced Range target health from 100 to 80 and reload restored 15 rounds. Camera Practice granted camera access and consumed one round with no target in the virtual scene. The LAN host reported the camera and local model ready, accepted Ready, showed the invitation QR, and returned to Home after leaving. `.\gradlew.bat :app:connectedDebugAndroidTest` succeeded with no instrumented test cases discovered. Windows commit memory blocked a second emulator, so joining, calibration, and live rounds were outside this run.
 
 Settings now lays out equal-size cards in shared rows and keeps haptic intensity in the toolbar. Home keeps its split bottom controls, with an icon-only Settings action. Virtual Range and Camera Practice share the training header and loadout menu. Players can preview weapon stats and equip from either mode. Play Together retains the same hosting and joining flows with Host as the primary action.
+
+The same debug build command passed after caching the Home stage, removing pill-shaped Material press effects, and adding bullet controls. On the API 37 emulator, the equipped weapon was visible on the first captured frame after returning from Settings. The Loadout preview controls appeared above the option row, the Play Together heading was centered, and the shared Fire control appeared in the Range.
 
 ## Smaller camera model inputs
 

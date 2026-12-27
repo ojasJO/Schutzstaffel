@@ -2,6 +2,8 @@ package dev.cameramatch.app
 
 import android.content.Context
 import android.os.SystemClock
+import android.view.SoundEffectConstants
+import android.graphics.Typeface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -23,25 +25,25 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CutCornerShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.ripple
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -66,12 +68,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
@@ -80,13 +85,14 @@ import dev.cameramatch.presentation.WeaponLayer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import java.util.Locale
 
 private val Settle = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
 /** Where the gun stands, as fractions of the screen. The gun glides from one place to the next. */
 private class Place(val x: Float, val y: Float, val scale: Float, val ring: Float)
 
-private val WideHome = Place(0.705f, 0.47f, 0.76f, 0.285f)
+private val WideHome = Place(0.735f, 0.44f, 0.67f, 0.285f)
 private val WideLoadout = Place(0.5f, 0.385f, 0.82f, 0.29f)
 private val TallHome = Place(0.5f, 0.45f, 1f, 0.40f)
 private val TallLoadout = Place(0.5f, 0.32f, 1f, 0.40f)
@@ -98,6 +104,8 @@ private val TallLoadout = Place(0.5f, 0.32f, 1f, 0.40f)
 @Composable
 internal fun MenuStage(
     context: Context,
+    settings: GameSettings,
+    visible: Boolean,
     loadoutOpen: Boolean,
     onLoadout: () -> Unit,
     onHome: () -> Unit,
@@ -106,7 +114,6 @@ internal fun MenuStage(
     onGuide: () -> Unit,
     onSettings: () -> Unit,
 ) {
-    val settings = gameSettings(context)
     val still = settings.reducedMotion
     val scope = rememberCoroutineScope()
     val turn = remember { Animatable(0f) }
@@ -114,7 +121,7 @@ internal fun MenuStage(
     var shot by remember { mutableLongStateOf(0L) }
     var reloadEnd by remember(settings.gun) { mutableLongStateOf(0L) }
     LaunchedEffect(settings.loaded) {
-        if (settings.loaded) entry.animateTo(1f, if (still) snap() else tween(1_100, easing = Settle))
+        if (settings.loaded) entry.animateTo(1f, if (still) snap() else tween(250, easing = Settle))
     }
     LaunchedEffect(loadoutOpen) { if (!loadoutOpen) turn.animateTo(0f, spring(stiffness = 120f)) }
     LaunchedEffect(reloadEnd) {
@@ -128,7 +135,9 @@ internal fun MenuStage(
     )
     AltRealityTheme {
         BoxWithConstraints(
-            Modifier.fillMaxSize().background(StageBlack).pointerInput(still) {
+            Modifier.fillMaxSize().graphicsLayer { alpha = if (visible) 1f else 0f }
+                .background(StageBlack).pointerInput(still, visible) {
+                if (!visible) return@pointerInput
                 val speed = VelocityTracker()
                 val perPixel = 220f / size.width.coerceAtLeast(1)
                 detectHorizontalDragGestures(
@@ -150,7 +159,7 @@ internal fun MenuStage(
             val wide = maxWidth >= 600.dp && maxWidth > maxHeight
             val home = if (wide) WideHome else TallHome
             val loadout = if (wide) WideLoadout else TallLoadout
-            StageBackdrop(home, loadout, wide, open, entry.asState(), turn.asState())
+            if (visible) StageBackdrop(home, loadout, wide, open, entry.asState(), turn.asState())
             if (settings.loaded) WeaponLayer(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     val place = open.value
@@ -170,7 +179,9 @@ internal fun MenuStage(
                 reloadEnd = reloadEnd,
                 reloadDurationMs = settings.gun.spec.reloadMs,
                 showcase = { turn.value },
+                rendering = visible,
             )
+            if (!visible) return@BoxWithConstraints
             val shift = if (still) 0 else 1
             AnimatedVisibility(
                 !loadoutOpen,
@@ -179,7 +190,7 @@ internal fun MenuStage(
             ) {
                 val large = LocalDensity.current.fontScale > 1.3f
                 HomeControls(
-                    settings, wide, large, home, entry.asState(), onLoadout, onPlay, onPractice, onGuide, onSettings,
+                    settings, wide, large, entry.asState(), onLoadout, onPlay, onPractice, onGuide, onSettings,
                 )
             }
             AnimatedVisibility(
@@ -200,12 +211,15 @@ internal fun MenuStage(
     }
 }
 
+private val StageWordmark = FontFamily(Typeface.create("sans-serif-condensed", Typeface.BOLD))
+private val StageGold = Color(0xFFC3A66D)
+private val StageLine = Color(0xFF57554B)
+
 @Composable
 private fun HomeControls(
     settings: GameSettings,
     wide: Boolean,
     large: Boolean,
-    place: Place,
     entry: State<Float>,
     onLoadout: () -> Unit,
     onPlay: () -> Unit,
@@ -213,128 +227,223 @@ private fun HomeControls(
     onGuide: () -> Unit,
     onSettings: () -> Unit,
 ) {
-    /** Lets a part of the page arrive a little after the part before it. */
-    fun Modifier.arrive(order: Int) = graphicsLayer {
-        val progress = ((entry.value * 1.6f - order * 0.12f) / 0.9f).coerceIn(0f, 1f)
-        alpha = progress
-        translationY = (1 - progress) * 26.dp.toPx()
+    val view = LocalView.current
+    val activate: (() -> Unit) -> Unit = { action ->
+        view.playSoundEffect(SoundEffectConstants.CLICK)
+        action()
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val middle = maxWidth * place.x
-        val height = maxHeight
-        if (wide) {
-            Column(Modifier.align(Alignment.Center).offset(x = middle - maxWidth / 2, y = height * 0.36f).arrive(3)) {
-                GunLabel(settings, onLoadout)
+    fun Modifier.arrive(delay: Float) = graphicsLayer {
+        val progress = ((entry.value - delay) / (1 - delay)).coerceIn(0f, 1f)
+        alpha = progress
+        translationX = if (settings.reducedMotion) 0f else (progress - 1f) * 10.dp.toPx()
+    }
+    BoxWithConstraints(
+        Modifier.fillMaxSize().safeDrawingPadding()
+            .padding(horizontal = if (wide) 34.dp else 22.dp, vertical = 16.dp),
+    ) {
+        val compact = maxHeight < 320.dp
+        val brand: @Composable () -> Unit = {
+            Column {
+                BasicText(
+                    stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.displayLarge.copy(
+                        fontFamily = StageWordmark,
+                        fontSize = if (large || compact) 44.sp else 56.sp,
+                        lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
+                        letterSpacing = (-0.5).sp,
+                        fontWeight = FontWeight.Black,
+                        color = AltPalette.WarmOffWhite,
+                    ),
+                    autoSize = TextAutoSize.StepBased(29.sp, if (large || compact) 44.sp else 56.sp, 1.sp),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
+                )
+                BasicText(
+                    stringResource(R.string.game_tagline).uppercase(Locale.ROOT),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.sp, lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
+                        letterSpacing = 0.9.sp, color = StageMuted.copy(alpha = 0.80f),
+                    ),
+                    autoSize = TextAutoSize.StepBased(9.sp, 12.sp, 0.5.sp),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
-        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = if (wide) 36.dp else 24.dp, vertical = 14.dp)) {
-            Row(Modifier.align(Alignment.TopEnd).arrive(3)) {
-                QuietButton(stringResource(R.string.how_to_play), onGuide)
-                QuietButton(stringResource(R.string.settings), onSettings)
+        val actions: @Composable () -> Unit = {
+            Column(Modifier.widthIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                StageButton(stringResource(R.string.play_together), StageSymbol.Play, true, settings.reducedMotion) { activate(onPlay) }
+                StageButton(stringResource(R.string.range), StageSymbol.Range, false, settings.reducedMotion) { activate(onPractice) }
             }
-            Column(
-                Modifier.align(Alignment.TopStart).padding(top = if (wide) (height * 0.12f).coerceAtMost(72.dp) else 52.dp),
-            ) {
-                val title = when {
-                    large -> 44.sp
-                    wide && height < 340.dp -> 52.sp
-                    else -> 62.sp
-                }
-                Text(
-                    stringResource(R.string.app_name).replace(' ', '\n'),
-                    style = MaterialTheme.typography.displayLarge.copy(
-                        fontSize = title, lineHeight = title * 0.94f, letterSpacing = (-2).sp, fontWeight = FontWeight.Bold,
-                    ),
-                    color = AltPalette.WarmOffWhite,
-                    modifier = Modifier.semantics { heading() }.arrive(0),
-                )
-                Text(
-                    stringResource(R.string.game_tagline),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = StageMuted,
-                    modifier = Modifier.padding(top = 10.dp).arrive(1),
-                )
-            }
-            if (wide) {
-                Row(
-                    Modifier.align(Alignment.BottomStart).padding(bottom = 10.dp).arrive(2),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    StageButton(stringResource(R.string.play_together), Modifier.widthIn(min = 216.dp), main = true, onPlay)
-                    StageButton(stringResource(R.string.range), Modifier.widthIn(min = 112.dp), main = false, onPractice)
-                }
-            } else {
+        }
+        if (wide) {
+            Row(Modifier.fillMaxSize()) {
                 Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().arrive(2),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    Modifier.weight(0.41f).padding(top = if (compact) 24.dp else 46.dp, end = 20.dp),
                 ) {
-                    GunLabel(settings, onLoadout)
-                    StageButton(stringResource(R.string.play_together), Modifier.fillMaxWidth(), main = true, onPlay)
-                    StageButton(stringResource(R.string.range), Modifier.fillMaxWidth(), main = false, onPractice)
+                    Box(Modifier.arrive(0f)) { brand() }
+                    Box(Modifier.padding(top = if (compact) 26.dp else 38.dp).arrive(0.18f)) { actions() }
+                }
+                Box(Modifier.weight(0.59f).fillMaxHeight()) {
+                    GunLabel(settings, { activate(onLoadout) },
+                        Modifier.align(Alignment.BottomEnd).fillMaxWidth().padding(start = 14.dp).arrive(0.25f))
                 }
             }
+        } else {
+            Box(Modifier.align(Alignment.TopStart).padding(top = 48.dp).arrive(0f)) { brand() }
+            Column(
+                Modifier.align(Alignment.BottomCenter).widthIn(max = 420.dp).fillMaxWidth().arrive(0.18f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                GunLabel(settings, { activate(onLoadout) }, Modifier.fillMaxWidth())
+                actions()
+            }
+        }
+        Row(Modifier.align(Alignment.TopEnd).arrive(0.25f)) {
+            StageUtility(stringResource(R.string.how_to_play), StageSymbol.Guide) { activate(onGuide) }
+            StageUtility(stringResource(R.string.settings), StageSymbol.Settings) { activate(onSettings) }
         }
     }
 }
 
 @Composable
-private fun GunLabel(settings: GameSettings, onLoadout: () -> Unit) {
+private fun GunLabel(settings: GameSettings, onLoadout: () -> Unit, modifier: Modifier) {
     val loadout = settings.loadout
     val finish = loadout.finish.takeIf { it != Finish.FACTORY }
-    Row(
-        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClick = onLoadout).padding(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            listOfNotNull(loadout.gun.title, finish?.title).joinToString("  "),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = AltPalette.WarmOffWhite,
-        )
-        Text(
-            stringResource(R.string.customise),
-            style = MaterialTheme.typography.titleMedium,
-            color = AltPalette.ChampagneGold,
-        )
+    Column(modifier) {
+        HorizontalDivider(color = StageLine)
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("CURRENT LOADOUT", color = StageMuted, fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp, letterSpacing = 1.4.sp)
+                Text(
+                    listOfNotNull(loadout.gun.title, finish?.title).joinToString(" / ").uppercase(Locale.ROOT),
+                    color = AltPalette.WarmOffWhite, fontFamily = StageWordmark, fontWeight = FontWeight.Bold,
+                    fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val touch = remember { MutableInteractionSource() }
+            val pressed by touch.collectIsPressedAsState()
+            val label = stringResource(R.string.customise)
+            Row(
+                Modifier.heightIn(min = 48.dp).clip(TacticalActionShape)
+                    .background(StageGold.copy(alpha = if (pressed) 0.20f else 0.08f))
+                    .border(1.dp, StageGold.copy(alpha = 0.56f), TacticalActionShape)
+                    .semantics { contentDescription = label }
+                    .clickable(touch, indication = null, role = Role.Button, onClick = onLoadout)
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("CHANGE", color = StageGold, fontFamily = StageWordmark, fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
 
 @Composable
-private fun QuietButton(text: String, onClick: () -> Unit) {
-    TextButton(onClick, Modifier.heightIn(min = 48.dp)) {
-        Text(text, style = MaterialTheme.typography.titleMedium, color = StageMuted)
-    }
-}
-
-/** A menu button that gives slightly under the finger. */
-@Composable
-internal fun StageButton(text: String, modifier: Modifier = Modifier, main: Boolean, onClick: () -> Unit) {
+private fun StageUtility(label: String, icon: StageSymbol, onClick: () -> Unit) {
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
-    val scale = animateFloatAsState(if (pressed) 0.965f else 1f, spring(stiffness = 900f), label = "press")
-    val shape = CutCornerShape(topEnd = 12.dp, bottomStart = 12.dp)
     Box(
-        modifier
-            .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-            .height(62.dp)
-            .clip(shape)
-            .then(
-                if (main) Modifier.background(Brush.verticalGradient(listOf(Color(0xFFDDC083), AltPalette.ChampagneGold)))
-                else Modifier.background(StageBlack.copy(alpha = 0.6f)).border(1.5.dp, Color(0xFF57524A), shape)
-            )
-            .clickable(touch, ripple(), role = Role.Button, onClick = onClick)
-            .padding(horizontal = 22.dp),
+        Modifier.size(48.dp).semantics { contentDescription = label }
+            .clickable(touch, indication = null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.titleLarge.copy(fontSize = if (main) 21.sp else 17.sp, fontWeight = FontWeight.Bold),
-            color = if (main) AltPalette.SoftBlack else AltPalette.WarmOffWhite,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-        )
+        StageGlyph(icon, if (pressed) StageGold else StageMuted)
+    }
+}
+
+@Composable
+private fun StageButton(text: String, icon: StageSymbol, main: Boolean, still: Boolean, onClick: () -> Unit) {
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    val press by animateFloatAsState(if (pressed) 1f else 0f, if (still) snap() else tween(80), label = "press")
+    val fill by animateFloatAsState(if (pressed) 1f else 0f, if (still) snap() else tween(120), label = "fill")
+    val ink = if (main) StageBlack else AltPalette.WarmOffWhite
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = if (main) 54.dp else 50.dp)
+            .graphicsLayer { scaleX = 1f - press * 0.025f; scaleY = scaleX }
+            .clip(TacticalActionShape)
+            .background(if (main) StageGold else StagePanel)
+            .then(if (main) Modifier else Modifier.border(1.dp, StageLine, TacticalActionShape))
+            .clickable(touch, indication = null, role = Role.Button, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.fillMaxWidth()) {
+            if (fill > 0f) {
+                Canvas(Modifier.matchParentSize()) {
+                    drawRect(ink.copy(alpha = 0.12f), size = Size(size.width * fill, size.height))
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = if (main) 54.dp else 50.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StageGlyph(icon, ink)
+                BasicText(
+                    text.uppercase(Locale.ROOT),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
+                        fontSize = if (main) 21.sp else 16.sp,
+                        letterSpacing = 0.7.sp, fontFamily = StageWordmark, fontWeight = FontWeight.Bold, color = ink,
+                    ),
+                    autoSize = TextAutoSize.StepBased(12.sp, if (main) 21.sp else 16.sp, 0.5.sp),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (main) StageGlyph(StageSymbol.Arrow, ink)
+            }
+        }
+    }
+}
+
+private enum class StageSymbol { Play, Range, Guide, Settings, Arrow }
+
+@Composable
+private fun StageGlyph(icon: StageSymbol, color: Color) {
+    Canvas(Modifier.size(20.dp)) {
+        val u = size.width / 20f
+        val weight = 1.4.dp.toPx()
+        fun line(x: Int, y: Int, toX: Int, toY: Int) {
+            drawLine(color, Offset(x * u, y * u), Offset(toX * u, toY * u), weight)
+        }
+        when (icon) {
+            StageSymbol.Play -> drawPath(Path().apply {
+                moveTo(4 * u, 2 * u)
+                lineTo(17 * u, 10 * u)
+                lineTo(4 * u, 18 * u)
+                close()
+            }, color)
+            StageSymbol.Range -> {
+                drawCircle(color, radius = 6 * u, style = Stroke(weight))
+                line(10, 1, 10, 6); line(10, 14, 10, 19)
+                line(1, 10, 6, 10); line(14, 10, 19, 10)
+            }
+            StageSymbol.Guide -> {
+                drawCircle(color, radius = 8 * u, style = Stroke(weight))
+                line(10, 9, 10, 14)
+                drawCircle(color, radius = weight / 2, center = Offset(10 * u, 6 * u))
+            }
+            StageSymbol.Settings -> {
+                line(2, 5, 18, 5); line(2, 10, 18, 10); line(2, 15, 18, 15)
+                line(7, 2, 7, 8); line(13, 7, 13, 13); line(8, 12, 8, 18)
+            }
+            StageSymbol.Arrow -> {
+                line(7, 4, 13, 10); line(13, 10, 7, 16)
+            }
+        }
     }
 }
 
@@ -349,18 +458,21 @@ private fun StageBackdrop(
         val focus = Offset(lerp(home.x, loadout.x, place) * size.width, lerp(home.y, loadout.y, place) * size.height)
         if (wide) {
             val panel = Path().apply {
-                moveTo(lerp(0.497f, -0.10f, place) * size.width, 0f)
+                moveTo(lerp(0.495f, -0.10f, place) * size.width, 0f)
                 lineTo(size.width, 0f)
                 lineTo(size.width, size.height)
-                lineTo(lerp(0.345f, -0.25f, place) * size.width, size.height)
+                lineTo(lerp(0.375f, -0.25f, place) * size.width, size.height)
                 close()
             }
-            drawPath(panel, StagePanel)
+            drawPath(panel, Color(0xFF22231D))
+            drawLine(StageGold.copy(alpha = 0.24f),
+                Offset(lerp(0.495f, -0.10f, place) * size.width, 0f),
+                Offset(lerp(0.375f, -0.25f, place) * size.width, size.height), 1.dp.toPx())
         } else drawRect(StagePanel)
         val reach = size.minDimension * 0.95f
         drawCircle(
             Brush.radialGradient(
-                listOf(Color(0xFF3A3227).copy(alpha = 0.85f * arrived), Color.Transparent), center = focus, radius = reach,
+                listOf(Color(0xFF3A3227).copy(alpha = 0.35f * arrived), Color.Transparent), center = focus, radius = reach,
             ),
             reach, focus,
         )
@@ -370,17 +482,18 @@ private fun StageBackdrop(
 }
 
 private fun DrawScope.ring(center: Offset, radius: Float, visible: Float, turned: Float) {
-    val color = AltPalette.ChampagneGold.copy(alpha = 0.78f * visible)
+    val color = StageGold.copy(alpha = 0.58f * visible)
     val corner = center - Offset(radius, radius)
-    val stroke = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round)
+    val stroke = Stroke(1.dp.toPx())
     for (quarter in 0..3) drawArc(color, 12f + 90f * quarter + turned, 66f, false, corner, Size(radius * 2, radius * 2), style = stroke)
-    val inside = radius * 0.80f
+    drawCircle(color.copy(alpha = 0.19f * visible), radius * 0.79f, center, style = stroke)
+    val inside = radius * 0.85f
     val outside = radius * 1.12f
     for ((x, y) in listOf(1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f)) {
         val to = Offset(x, y)
         drawLine(
             AltPalette.ChampagneGold.copy(alpha = visible), center + to * inside, center + to * outside,
-            2.5.dp.toPx(), StrokeCap.Round,
+            1.6.dp.toPx(), StrokeCap.Butt,
         )
     }
 }

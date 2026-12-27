@@ -11,6 +11,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,11 +38,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -108,10 +111,15 @@ internal fun LoadoutControls(
                     color = StageMuted,
                 )
             }
-            TryButton("Try shot", !busy, onShot)
-            TryButton("Try reload", !busy, onReload)
         }
         Spacer(Modifier.weight(1f))
+        Row(
+            Modifier.align(Alignment.End).padding(end = 24.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PreviewAction("Try shot", !busy, onShot) { BulletIcon(it) }
+            PreviewAction("Try reload", !busy, onReload) { ReloadLineIcon(it, 24.dp) }
+        }
         Column(
             Modifier.fillMaxWidth()
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to StageBlack.copy(alpha = 0.92f), 1f to StageBlack)),
@@ -142,12 +150,19 @@ private fun options(part: Part, settings: GameSettings): List<Option> {
 }
 
 @Composable
-private fun TryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
-    TextButton(onClick, Modifier.heightIn(min = 48.dp), enabled) {
-        Text(
-            text, style = MaterialTheme.typography.titleMedium, maxLines = 1,
-            color = if (enabled) AltPalette.ChampagneGold else AltPalette.WarmOffWhite.copy(alpha = 0.4f),
-        )
+private fun PreviewAction(label: String, enabled: Boolean, onClick: () -> Unit, icon: @Composable (Color) -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val ink = if (enabled) AltPalette.ChampagneGold else StageMuted.copy(alpha = 0.40f)
+    Box(
+        Modifier.size(48.dp).clip(TacticalActionShape)
+            .background(if (pressed) ink.copy(alpha = 0.20f) else StageBlack.copy(alpha = 0.78f))
+            .border(1.dp, ink.copy(alpha = 0.34f), TacticalActionShape)
+            .semantics { contentDescription = label }
+            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        icon(ink)
     }
 }
 
@@ -156,7 +171,7 @@ private fun PartTab(text: String, chosen: Boolean, onClick: () -> Unit) {
     val ink by animateColorAsState(if (chosen) AltPalette.WarmOffWhite else StageMuted.copy(alpha = 0.72f), label = "tab")
     val line by animateDpAsState(if (chosen) 28.dp else 0.dp, label = "line")
     Column(
-        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).selectable(chosen, role = Role.Tab, onClick = onClick)
+        Modifier.heightIn(min = 48.dp).clip(TacticalActionShape).selectable(chosen, role = Role.Tab, onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,

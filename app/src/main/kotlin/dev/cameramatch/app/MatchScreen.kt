@@ -437,6 +437,7 @@ internal fun MatchScreen(
                         if (client.welcome == null) {
                             MenuScreenHeader(
                                 title = if (online) "Internet play" else stringResource(R.string.play_together),
+                                centered = !online,
                                 onBack = goHome,
                                 trailingAction = if (BuildConfig.DEBUG && onOpenMock != null) {
                                     {
@@ -1627,9 +1628,9 @@ internal fun RoundHud(
                 Box(
                     modifier = Modifier
                         .size(54.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(TacticalActionShape)
                         .background(AltPalette.HudSurface.copy(alpha = if (reloadEnabled) 0.78f else 0.42f))
-                        .border(1.dp, if (reloadEnabled) AltPalette.HudBorderSubtle else Color.Transparent, RoundedCornerShape(9.dp))
+                        .border(1.dp, if (reloadEnabled) AltPalette.HudBorderSubtle else Color.Transparent, TacticalActionShape)
                         .semantics {
                             role = Role.Button
                             contentDescription = "Reload"
@@ -1651,7 +1652,7 @@ internal fun RoundHud(
                 Box(
                     modifier = Modifier
                         .size(82.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(TacticalActionShape)
                         .background(
                             when {
                                 !firingAllowed -> AltPalette.HudSurface.copy(alpha = 0.42f)
@@ -1666,7 +1667,7 @@ internal fun RoundHud(
                                 held -> AltPalette.MutedRedDark
                                 else -> AltPalette.WarmOffWhite
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = TacticalActionShape,
                         )
                         .semantics {
                             role = Role.Button
@@ -1682,9 +1683,9 @@ internal fun RoundHud(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    FireReticleIcon(
+                    BulletIcon(
                         color = AltPalette.WarmOffWhite.copy(alpha = if (firingAllowed) 1f else 0.35f),
-                        size = 36.dp,
+                        size = 34.dp,
                     )
                 }
             }
