@@ -29,12 +29,16 @@ enum class WeaponSpec(
     val reloadMs: Long,
     val effect: WeaponEffect,
     val effectLabel: String,
+    val automatic: Boolean = false,
 ) {
-    RIFLE("5.56 Standard", damage = 20, magazine = 25, fireIntervalMs = 200L, reloadMs = 2_000L, WeaponEffect.NONE, "Balanced"),
-    CARBINE("5.56 Short", damage = 17, magazine = 30, fireIntervalMs = 160L, reloadMs = 1_900L, WeaponEffect.NONE, "Fast handling"),
-    SMG("9mm Rapid", damage = 12, magazine = 32, fireIntervalMs = 100L, reloadMs = 1_800L, WeaponEffect.STAGGER, "Rapid stagger"),
+    RIFLE("5.56 Standard", damage = 20, magazine = 25, fireIntervalMs = 200L, reloadMs = 2_000L, WeaponEffect.NONE, "Balanced", automatic = true),
+    CARBINE("5.56 Short", damage = 17, magazine = 30, fireIntervalMs = 160L, reloadMs = 1_900L, WeaponEffect.NONE, "Fast handling", automatic = true),
+    SMG("9mm Rapid", damage = 12, magazine = 32, fireIntervalMs = 100L, reloadMs = 1_800L, WeaponEffect.STAGGER, "Rapid stagger", automatic = true),
     PISTOL("9mm Sidearm", damage = 20, magazine = 15, fireIntervalMs = 180L, reloadMs = 1_300L, WeaponEffect.NONE, "Fast reload"),
     REVOLVER(".44 Magnum", damage = 35, magazine = 6, fireIntervalMs = 420L, reloadMs = 2_200L, WeaponEffect.FLINCH, "Heavy flinch"),
-    SHOTGUN("12-Gauge Buck", damage = 50, magazine = 6, fireIntervalMs = 700L, reloadMs = 2_400L, WeaponEffect.SPREAD, "Wide spread"),
-    SNIPER(".308 Bolt", damage = 75, magazine = 5, fireIntervalMs = 1_050L, reloadMs = 2_600L, WeaponEffect.CONCUSS, "Concuss (+0.4s)"),
+    SHOTGUN("12-Gauge Buck", damage = 50, magazine = 6, fireIntervalMs = 700L, reloadMs = 3_120L, WeaponEffect.SPREAD, "Wide spread"),
+    SNIPER(".308 Bolt", damage = 75, magazine = 5, fireIntervalMs = 1_050L, reloadMs = 2_600L, WeaponEffect.CONCUSS, "Concuss (+0.4s)");
+
+    val loadsSingleRounds get() = this == SHOTGUN
+    val reloadStepMs get() = if (loadsSingleRounds) reloadMs / magazine else reloadMs
 }

@@ -18,6 +18,9 @@ data class RangeScene(
     companion object {
         const val TARGET_DISTANCE = 6f
         const val TARGET_RADIUS = 0.55f
+
+        fun targetPlaneOffset(viewportFraction: Double, zoom: Float): Double =
+            2 * TARGET_DISTANCE * tan(Math.toRadians(HAND_FOV / 2)) * viewportFraction / zoom
     }
 }
 

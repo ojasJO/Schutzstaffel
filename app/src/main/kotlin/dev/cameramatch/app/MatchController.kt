@@ -28,6 +28,7 @@ import dev.cameramatch.vision.ReticleResult
 import dev.cameramatch.vision.ShotMatch
 import dev.cameramatch.vision.TorsoView
 import dev.cameramatch.vision.assessShot
+import dev.cameramatch.core.WeaponEffect
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -462,7 +463,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         ) {
             val seq = nextSequence + 1
             val shot = judged.shot.toBuilder().setSequence(seq)
-            if (assessShot(judged.frame, judged.generation) != ReticleResult.VISIBLE_PERSON) {
+            if (assessShot(judged.frame, judged.generation, own.spec.effect == WeaponEffect.SPREAD) != ReticleResult.VISIBLE_PERSON) {
                 shot.clearTargetSlot().clearTargetLifeId()
             }
             if (link?.send(envelope().setShot(shot).build()) == true) {
@@ -514,7 +515,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
 
     private fun canFire(state: Snapshot, own: PlayerState) = connected &&
         state.phase == RoomPhase.ROOM_PHASE_ACTIVE && !state.hasPausedAtMs() && own.health > 0 &&
-        displayAmmo > 0 && (!own.hasReloadUntilMs() || own.reloadUntilMs <= authorityTime())
+        displayAmmo > 0 && (own.spec.loadsSingleRounds || !own.hasReloadUntilMs() || own.reloadUntilMs <= authorityTime())
 
     fun heartbeat() {
         val now = SystemClock.elapsedRealtime()

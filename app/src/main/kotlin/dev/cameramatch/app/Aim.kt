@@ -1,5 +1,6 @@
 package dev.cameramatch.app
 
+import dev.cameramatch.vision.SHOTGUN_VIEWPORT_RADIUS
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -114,7 +115,6 @@ internal fun AimPicture(
         }
         if (hip > 0f) {
             crosshair(color, hip, onTarget && !protected)
-            if (spread) drawCircle(color.copy(alpha = 0.45f * hip), 34.dp.toPx(), style = Stroke(1.4.dp.toPx()))
         }
         if (sight != Sight.SCOPE && aimed > 0f) {
             // The gun's own sight is at the centre. Only its aiming mark is drawn here.
@@ -130,6 +130,10 @@ internal fun AimPicture(
                 }
             }
             if (onTarget && !protected) brackets(AltPalette.ChampagneGold.copy(alpha = aimed), 24.dp.toPx())
+        }
+        if (spread && scoped < 1f) {
+            drawCircle(color.copy(alpha = 0.45f * (1f - scoped)),
+                size.minDimension * SHOTGUN_VIEWPORT_RADIUS.toFloat(), style = Stroke(1.4.dp.toPx()))
         }
         if (confirmed) for ((x, y) in Diagonals) {
             drawLine(

@@ -165,7 +165,10 @@ internal fun MatchScreen(
     val evaluated = when {
         center == null || generation == null -> ReticleResult.STALE
         groupMode -> assessGroupReticle(current, center, evalNanos, checkNotNull(generation), maxFrameAge).result
-        else -> assessReticle(current, center, evalNanos, checkNotNull(generation), maxFrameAge)
+        else -> assessReticle(
+            current, center, evalNanos, checkNotNull(generation), maxFrameAge,
+            shotgunSpread = round && own?.spec?.effect == WeaponEffect.SPREAD,
+        )
     }
 
     if (scanning && permission == CameraPermission.Granted && client.welcome == null) {
@@ -270,7 +273,7 @@ internal fun MatchScreen(
                         hit = hitEvent,
                         damage = if (client.damageEvent?.targetSlot == own.slot) client.hitEventId else 0L,
                         reloadEnd = if (reloading) now + (own.reloadUntilMs - authorityNow) else 0L,
-                        reloadDurationMs = spec.reloadMs,
+                        reloadDurationMs = spec.reloadStepMs,
                         alive = own.health > 0,
                         aiming = aiming,
                     )
@@ -280,7 +283,8 @@ internal fun MatchScreen(
                     ammo = client.displayAmmo,
                     magazine = spec.magazine,
                     fireIntervalMs = spec.fireIntervalMs,
-                    shotgunSpread = spec.effect == WeaponEffect.SPREAD,
+                    automatic = spec.automatic,
+                    shotgunSpread = !groupMode && spec.effect == WeaponEffect.SPREAD,
                     eliminations = own.eliminations,
                     seconds = ((state.endsAtMs - authorityNow + 999) / 1000).coerceAtLeast(0),
                     status = when {
@@ -297,7 +301,7 @@ internal fun MatchScreen(
                     reloading = reloading,
                     reticle = evaluated,
                     protected = protected,
-                    firingAllowed = firingAllowed,
+                    firingAllowed = firingAllowed && (!reloading || (spec.loadsSingleRounds && client.displayAmmo > 0)),
                     hitEvent = hitEvent,
                     mirrored = settings.mirrored,
                     sight = loadout.sight,
@@ -307,8 +311,9 @@ internal fun MatchScreen(
                     onAim = { wantsAim = !wantsAim },
                     hudLayout = settings.hudLayout,
                     reloadDeadlineMs = if (reloading) now + (own.reloadUntilMs - authorityNow) else 0L,
-                    reloadDurationMs = spec.reloadMs,
+                    reloadDurationMs = spec.reloadStepMs,
                     onFire = shoot,
+                    reloadEnabled = firingAllowed && !reloading && client.displayAmmo < spec.magazine,
                     onReload = client::reload,
                     onMenu = { menu = true },
                 )
@@ -1449,6 +1454,7 @@ internal fun RoundHud(
     shotgunSpread: Boolean,
     eliminations: Int,
     seconds: Long,
+    automatic: Boolean,
     status: String?,
     reloading: Boolean,
     reticle: ReticleResult,
@@ -1483,9 +1489,9 @@ internal fun RoundHud(
         }
     }
     val fire by rememberUpdatedState(onFire)
-    LaunchedEffect(held, firingAllowed, fireIntervalMs) {
+    LaunchedEffect(held, firingAllowed, fireIntervalMs, automatic) {
         if (!firingAllowed) held = false
-        while (held && firingAllowed) {
+        while (held && firingAllowed && automatic) {
             delay(fireIntervalMs)
             if (held && firingAllowed) fire()
         }
@@ -1595,7 +1601,7 @@ internal fun RoundHud(
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Text(
-                            if (reloading) "Reloading" else "$ammo",
+                            "$ammo",
                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum", fontFamily = TacticalHeadingFont),
                             color = AltPalette.WarmOffWhite,
                         )

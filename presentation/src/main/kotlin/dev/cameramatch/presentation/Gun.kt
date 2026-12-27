@@ -42,8 +42,7 @@ enum class Gun(
     SHOTGUN(
         "Shotgun", R.raw.fire_shotgun, R.raw.draw_rifle,
         listOf(
-            R.raw.shell_one at 460, R.raw.shell_two at 800, R.raw.shell_three at 1_140,
-            R.raw.pump_back at 1_390, R.raw.pump_forward at 1_570,
+            R.raw.shell_one at 1_300,
         ),
     ),
     SNIPER(
@@ -53,6 +52,19 @@ enum class Gun(
             R.raw.bolt_forward at 1_320, R.raw.bolt_down at 1_500,
         ),
     );
+
+    internal val cycle: List<ReloadSound>
+        get() = when (this) {
+            SHOTGUN -> listOf(R.raw.pump_back at 205, R.raw.pump_forward at 360)
+            SNIPER -> listOf(R.raw.bolt_lift at 240, R.raw.bolt_back at 340,
+                R.raw.bolt_forward at 570, R.raw.bolt_down at 690)
+            else -> emptyList()
+        }
+    internal val cycleMs get() = when (this) {
+        SHOTGUN -> 470L
+        SNIPER -> 800L
+        else -> FIRE_MS
+    }
 
     internal val asset get() = "guns/${name.lowercase()}.glb"
     val picture get() = "guns/${name.lowercase()}.webp"

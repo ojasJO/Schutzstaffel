@@ -127,7 +127,7 @@ internal class Projector(context: Context, private val showcase: Boolean, privat
             goal > aim -> (aim + elapsed / AIM_MS).coerceAtMost(goal)
             else -> (aim - elapsed / AIM_MS).coerceAtLeast(goal)
         }
-        val action = moving || now - fired in 0..FIRE_MS + 20 || now - raised in 0..RAISE_MS + 20 || reloadEnd > now
+        val action = moving || now - fired in 0..(loadout.gun.cycleMs + 20) || now - raised in 0..RAISE_MS + 20 || reloadEnd > now
         val state = listOf(fired, left, motion, reloadEnd > 0, aiming, turn, loadout, range)
         slowFrames = (slowFrames + if (time - previousTick > 24_000_000L) 1 else -1).coerceIn(0, 8)
         if (slowFrames >= 6) slowUntil = time + 3_000_000_000L
@@ -251,10 +251,12 @@ private class Overlay(
         if (hold.motion) {
             // The deadline comes from the authority, and the clip is stretched to the gun's own reload time.
             // Reload clips hold still while the last shot's recoil ends.
-            if (hold.reloadEnd > now) {
+            if (hold.reloadEnd > now && gun.loadout.gun != Gun.SHOTGUN) {
                 gun.play("Reload", (hold.reloadMs - (hold.reloadEnd - now)).coerceAtLeast(0) * RELOAD_MS / hold.reloadMs)
             }
-            if (now - hold.fired in 0..FIRE_MS) gun.play("Fire", now - hold.fired)
+            val elapsed = now - hold.fired
+            val kick = if (gun.loadout.gun == Gun.SMG) elapsed * 2 else elapsed
+            if (kick in 0..FIRE_MS) gun.play("Fire", kick)
         }
         val low = if (hold.motion) (1f - (now - hold.raised) / RAISE_MS.toFloat()).coerceIn(0f, 1f) else 0f
         if (showcase) {
@@ -267,7 +269,18 @@ private class Overlay(
             val eased = hold.aim * hold.aim * (3 - 2 * hold.aim)
             // Behind a 3x scope the eye sees only the scope picture, which the app draws. Lower the gun out of it.
             val scoped = if (gun.loadout.sight == Sight.SCOPE && hold.aim > 0.9f) 1f else 0f
-            gun.hold(eased, 0.28f * low * low + scoped, hold.left)
+            val weapon = gun.loadout.gun
+            val sinceShot = now - hold.fired
+            val cycle = when {
+                !hold.motion -> 0f
+                sinceShot in FIRE_MS..weapon.cycleMs && weapon.cycleMs > FIRE_MS ->
+                    sin(Math.PI * (sinceShot - FIRE_MS) / (weapon.cycleMs - FIRE_MS)).toFloat() *
+                        if (weapon == Gun.SHOTGUN) 0.10f else 0.14f
+                weapon == Gun.SHOTGUN && hold.reloadEnd > now ->
+                    sin(Math.PI * (1.0 - (hold.reloadEnd - now).toDouble() / hold.reloadMs).coerceIn(0.0, 1.0)).toFloat() * 0.15f
+                else -> 0f
+            }
+            gun.hold(eased, 0.28f * low * low + scoped + cycle, hold.left)
             if (room != null && hold.range != null) {
                 room.pose(hold.range, 1f + (gun.loadout.sight.zoom - 1f) * eased, hold.motion, now)
                 renderer.render(room.view)

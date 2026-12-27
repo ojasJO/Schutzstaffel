@@ -48,7 +48,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
     var observation by remember { mutableStateOf<LocalObservation?>(null) }
     var session by remember { mutableStateOf<CameraSession?>(null) }
     val frames = remember { ObservationRing() }
-    val rounds = remember { DelayedShots<Unit>() }
+    val rounds = remember { DelayedShots<dev.cameramatch.core.WeaponSpec>() }
     var waiting by remember { mutableIntStateOf(0) }
     var shot by remember { mutableLongStateOf(0L) }
     var hit by remember { mutableLongStateOf(0L) }
@@ -107,9 +107,9 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
         while (waiting > 0) {
             val at = SystemClock.elapsedRealtimeNanos()
             rounds.next(at) { firedAt, generation -> frames.match(firedAt, generation, at) }?.let {
-                val found = assessShot(it.frame, it.generation) == ReticleResult.VISIBLE_PERSON
+                val found = assessShot(it.frame, it.generation, it.shot.effect == WeaponEffect.SPREAD) == ReticleResult.VISIBLE_PERSON
                 if (found) hit++
-                feedback = if (found) "Hit  −${spec.damage}" else "Miss"
+                feedback = if (found) "Hit  −${it.shot.damage}" else "Miss"
                 judged++
             }
             waiting = rounds.size
@@ -123,7 +123,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
 
     val generation = session?.previewGeneration
     val live = observation?.let {
-        assessReticle(it, Point(it.previewWidth / 2.0, it.previewHeight / 2.0), now, generation ?: -1, DelayedFrameNanos)
+        assessReticle(it, Point(it.previewWidth / 2.0, it.previewHeight / 2.0), now, generation ?: -1, DelayedFrameNanos, shotgunSpread = spec.effect == WeaponEffect.SPREAD)
     } ?: ReticleResult.STALE
     val ready = status == CameraStatus.Streaming && modelStatus.isEmpty()
     val canAim = ready && !gun.reloading
@@ -147,7 +147,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
                     shot = shot,
                     hit = hit,
                     reloadEnd = gun.reloadEnd,
-                    reloadDurationMs = spec.reloadMs,
+                    reloadDurationMs = spec.reloadStepMs,
                     aiming = aiming,
                 )
             }
@@ -168,6 +168,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
                 ammo = gun.ammo,
                 magazine = spec.magazine,
                 fireIntervalMs = spec.fireIntervalMs,
+                automatic = spec.automatic,
                 shotgunSpread = spec.effect == WeaponEffect.SPREAD,
                 eliminations = 0,
                 seconds = 0,
@@ -181,7 +182,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
                 reloading = gun.reloading,
                 reticle = live,
                 protected = false,
-                firingAllowed = canAim,
+                firingAllowed = ready && gun.canFire,
                 hitEvent = hit,
                 mirrored = settings.mirrored,
                 sight = sight,
@@ -191,7 +192,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
                 onAim = { wantsAim = !wantsAim },
                 onFire = {
                     if (generation != null && gun.fire()) {
-                        rounds.fire(Unit, SystemClock.elapsedRealtimeNanos(), generation, spec.spacingNanos)
+                        rounds.fire(spec, SystemClock.elapsedRealtimeNanos(), generation, spec.spacingNanos)
                         shot++
                         waiting = rounds.size
                     }
@@ -200,7 +201,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
                 onMenu = onBack,
                 hudLayout = settings.hudLayout,
                 reloadDeadlineMs = gun.reloadEnd,
-                reloadDurationMs = spec.reloadMs,
+                reloadDurationMs = spec.reloadStepMs,
                 reloadEnabled = ready && gun.canReload,
                 trainingHeader = {
                     TrainingHudHeader(settings, onBack, onRange, cameraMode = true, choose = chooseGun) {

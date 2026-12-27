@@ -1,5 +1,7 @@
 package dev.cameramatch.app
 
+import dev.cameramatch.vision.SHOTGUN_VIEWPORT_RADIUS
+import dev.cameramatch.vision.shotgunSpreadHits
 import android.content.Context
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
@@ -105,7 +107,7 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 shot = shot,
                 hit = hit,
                 reloadEnd = gun.reloadEnd,
-                reloadDurationMs = spec.reloadMs,
+                reloadDurationMs = spec.reloadStepMs,
                 aiming = aiming,
                 range = RangeScene(yaw, pitch, targetHp == 0, hitAt),
             )
@@ -118,12 +120,17 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                     pitch = (pitch - drag.y * degreesPerPixel).coerceIn(-15f, 16f)
                 }
             })
-            val hasTarget = targetHp > 0 && aimHits(yaw, pitch)
+            val zoom = 1f + (sight.zoom - 1f) * aim.value
+            val spread = if (spec.effect == WeaponEffect.SPREAD) {
+                RangeScene.targetPlaneOffset(SHOTGUN_VIEWPORT_RADIUS, zoom)
+            } else 0.0
+            val hasTarget = targetHp > 0 && aimHits(yaw, pitch, spread)
             RoundHud(
                 health = 100,
                 ammo = gun.ammo,
                 magazine = spec.magazine,
                 fireIntervalMs = spec.fireIntervalMs,
+                automatic = spec.automatic,
                 shotgunSpread = spec.effect == WeaponEffect.SPREAD,
                 eliminations = 0,
                 seconds = 0,
@@ -131,7 +138,7 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 reloading = gun.reloading,
                 reticle = if (hasTarget) ReticleResult.VISIBLE_PERSON else ReticleResult.NO_TARGET,
                 protected = false,
-                firingAllowed = !gun.reloading,
+                firingAllowed = gun.canFire,
                 hitEvent = hit,
                 mirrored = settings.mirrored,
                 sight = sight,
@@ -163,7 +170,7 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 onReload = gun::reload,
                 onMenu = onBack,
                 reloadDeadlineMs = gun.reloadEnd,
-                reloadDurationMs = spec.reloadMs,
+                reloadDurationMs = spec.reloadStepMs,
                 hudLayout = settings.hudLayout,
                 reloadEnabled = gun.canReload,
                 trainingHeader = {
@@ -186,12 +193,14 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
     }
 }
 
-private fun aimHits(yaw: Float, pitch: Float): Boolean {
+private fun aimHits(yaw: Float, pitch: Float, spread: Double): Boolean {
     val horizontal = Math.toRadians(yaw.toDouble())
     val vertical = Math.toRadians(pitch.toDouble())
     val x = RangeScene.TARGET_DISTANCE * tan(horizontal)
     val y = RangeScene.TARGET_DISTANCE * tan(vertical) / cos(horizontal)
-    return x * x + y * y <= RangeScene.TARGET_RADIUS * RangeScene.TARGET_RADIUS
+    fun onTarget(dx: Double, dy: Double): Boolean =
+        (x + dx) * (x + dx) + (y + dy) * (y + dy) <= RangeScene.TARGET_RADIUS * RangeScene.TARGET_RADIUS
+    return if (spread > 0) shotgunSpreadHits(spread, ::onTarget) else onTarget(0.0, 0.0)
 }
 
 @Composable

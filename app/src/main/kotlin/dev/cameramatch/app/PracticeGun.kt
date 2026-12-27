@@ -23,11 +23,13 @@ internal class PracticeGun(val spec: WeaponSpec) {
     private var nextFireAt = 0L
 
     val reloading get() = reloadEnd > 0
+    val canFire get() = ammo > 0 && (!reloading || spec.loadsSingleRounds)
     val canReload get() = !reloading && ammo < spec.magazine
 
     /** Returns false when the gun cannot fire yet. The last round starts a reload. */
     fun fire(now: Long = SystemClock.elapsedRealtime()): Boolean {
-        if (reloading || ammo == 0 || now < nextFireAt - 10) return false
+        if (!canFire || now < nextFireAt - 10) return false
+        reloadEnd = 0
         ammo--
         nextFireAt = now + spec.fireIntervalMs
         if (ammo == 0) reload(now)
@@ -35,12 +37,12 @@ internal class PracticeGun(val spec: WeaponSpec) {
     }
 
     fun reload(now: Long = SystemClock.elapsedRealtime()) {
-        if (canReload) reloadEnd = now + spec.reloadMs
+        if (canReload) reloadEnd = now + spec.reloadStepMs
     }
 
     fun finishReload() {
-        ammo = spec.magazine
-        reloadEnd = 0
+        ammo = if (spec.loadsSingleRounds) ammo + 1 else spec.magazine
+        reloadEnd = if (ammo < spec.magazine) reloadEnd + spec.reloadStepMs else 0
     }
 }
 

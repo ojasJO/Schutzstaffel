@@ -291,25 +291,49 @@ class ObservationRing(private val capacity: Int = 8) {
     }
 }
 
+/** Radius of the in-game spread ring relative to the shorter viewport dimension. */
+const val SHOTGUN_VIEWPORT_RADIUS = 0.085
+
+private val spreadOffsets = listOf(
+    Point(1.0, 0.0), Point(-1.0, 0.0), Point(0.0, 1.0), Point(0.0, -1.0),
+    Point(0.7, 0.7), Point(0.7, -0.7), Point(-0.7, 0.7), Point(-0.7, -0.7),
+)
+
+/** A center hit or two outer samples on the same target are enough for one game hit. */
+fun shotgunSpreadHits(radius: Double, targetAt: (Double, Double) -> Boolean): Boolean =
+    targetAt(0.0, 0.0) ||
+        spreadOffsets.count { targetAt(it.x * radius, it.y * radius) } >= 2
+
 fun assessReticle(
     observation: LocalObservation?,
     at: Point,
     nowNanos: Long,
     currentGeneration: Long,
     maxAgeNanos: Long = 100_000_000L,
+    shotgunSpread: Boolean = false,
 ): ReticleResult {
     if (observation == null || observation.transformGeneration != currentGeneration ||
         !observation.isFreshAt(nowNanos, maxAgeNanos)
     ) return ReticleResult.STALE
-    val person = observation.personAt(at) ?: return ReticleResult.NO_TARGET
-    return if (person in observation.strangers) ReticleResult.OTHER_PERSON else ReticleResult.VISIBLE_PERSON
+    val person = observation.personAt(at)
+    if (person != null) {
+        return if (person in observation.strangers) ReticleResult.OTHER_PERSON else ReticleResult.VISIBLE_PERSON
+    }
+    if (shotgunSpread) {
+        val radius = minOf(observation.previewWidth, observation.previewHeight) * SHOTGUN_VIEWPORT_RADIUS
+        val struck = spreadOffsets.mapNotNull { offset ->
+            observation.personAt(Point(at.x + offset.x * radius, at.y + offset.y * radius))
+        }.filterNot { it in observation.strangers }.groupingBy { it }.eachCount()
+        if (struck.size == 1 && struck.values.single() >= 2) return ReticleResult.VISIBLE_PERSON
+    }
+    return ReticleResult.NO_TARGET
 }
 
 /** Judges a round on its matched frame. [ObservationRing.match] has already checked the frame's age. */
-fun assessShot(match: ShotMatch, firedGeneration: Long): ReticleResult {
+fun assessShot(match: ShotMatch, firedGeneration: Long, shotgunSpread: Boolean = false): ReticleResult {
     val frame = (match as? ShotMatch.Found)?.observation ?: return ReticleResult.STALE
     val center = Point(frame.previewWidth / 2.0, frame.previewHeight / 2.0)
-    return assessReticle(frame, center, frame.completedAtNanos, firedGeneration, maxAgeNanos = Long.MAX_VALUE)
+    return assessReticle(frame, center, frame.completedAtNanos, firedGeneration, maxAgeNanos = Long.MAX_VALUE, shotgunSpread = shotgunSpread)
 }
 
 data class GroupReticleAssessment(val result: ReticleResult, val maskIndex: Int? = null)

@@ -107,7 +107,8 @@ internal fun LoadoutControls(
                 val spec = loadout.gun.spec
                 Text(
                     "${spec.damage} damage, ${spec.magazine} rounds, ${spec.roundsPerMinute} a minute, " +
-                        "${spec.reloadMs / 1_000f} s reload",
+                        (if (spec.loadsSingleRounds) "${spec.reloadStepMs / 1_000f} s per shell" else "${spec.reloadMs / 1_000f} s reload") +
+                            if (spec.automatic) " / Hold to fire" else " / Tap to fire",
                     style = MaterialTheme.typography.bodyMedium,
                     color = StageMuted,
                 )

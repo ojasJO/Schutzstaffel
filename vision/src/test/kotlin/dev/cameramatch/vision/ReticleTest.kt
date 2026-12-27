@@ -27,6 +27,20 @@ class ReticleTest {
         assertEquals(ReticleResult.NO_TARGET, assessReticle(crowd.withStrangers(setOf(1)), Point(8.0, 5.0), 3_000, 4))
     }
 
+    @Test fun shotgunSpreadCanReachTheOpponentWithoutAwardingBystanderHits() {
+        val aim = Point(2.6, 5.0)
+        val frame = observed(listOf(mask))
+        assertEquals(ReticleResult.NO_TARGET, assessReticle(frame, aim, 3_000, 4))
+        assertEquals(ReticleResult.VISIBLE_PERSON, assessReticle(frame, aim, 3_000, 4, shotgunSpread = true))
+        assertEquals(
+            ReticleResult.NO_TARGET,
+            assessReticle(frame.withStrangers(setOf(0)), aim, 3_000, 4, shotgunSpread = true),
+        )
+        val bystander = PersonMask(10, 10, BooleanArray(100) { it % 10 < 3 }, 0.9f)
+        val covered = observed(listOf(bystander, mask)).withStrangers(setOf(0))
+        assertEquals(ReticleResult.OTHER_PERSON, assessReticle(covered, aim, 3_000, 4, shotgunSpread = true))
+    }
+
     @Test fun rejectsFutureStaleAndAfterTransformChange() {
         assertEquals(ReticleResult.STALE, assessReticle(observed(listOf(mask)), Point(5.0, 5.0), 3_000, 5))
         assertEquals(ReticleResult.STALE, assessReticle(observed(listOf(mask)), Point(5.0, 5.0), 1_500, 4))
