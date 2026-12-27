@@ -1,5 +1,7 @@
 package dev.cameramatch.app
 
+import dev.cameramatch.vision.SHOTGUN_VIEWPORT_RADIUS
+import dev.cameramatch.vision.shotgunSpreadHits
 import android.content.Context
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
@@ -41,6 +43,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.tan
+import kotlin.math.sin
 
 @Composable
 internal fun rememberChooseTrainingGun(context: Context, settings: GameSettings): (Gun) -> Unit {
@@ -64,6 +67,8 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
     val spec = gun.spec
     var shot by remember { mutableLongStateOf(0L) }
     var hit by remember { mutableLongStateOf(0L) }
+    var sessionShots by remember { mutableLongStateOf(0L) }
+    var sessionHits by remember { mutableLongStateOf(0L) }
     var yaw by remember { mutableFloatStateOf(0f) }
     var pitch by remember { mutableFloatStateOf(0f) }
     var targetHp by remember { mutableIntStateOf(100) }
@@ -71,6 +76,19 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
     var firstHitAt by remember { mutableLongStateOf(0L) }
     var lastClearMs by remember { mutableStateOf<Long?>(null) }
     var feedback by remember { mutableStateOf<String?>(null) }
+    var movingTarget by remember { mutableStateOf(false) }
+    var targetX by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(movingTarget, targetHp == 0) {
+        if (!movingTarget) targetX = 0f
+        if (movingTarget && targetHp > 0) {
+            val start = SystemClock.elapsedRealtime()
+            while (true) {
+                withFrameNanos {
+                    targetX = 1.45f * sin((SystemClock.elapsedRealtime() - start) * 2.0 * Math.PI / 3600).toFloat()
+                }
+            }
+        }
+    }
     var wantsAim by remember { mutableStateOf(false) }
     // Reloading lowers the gun. The player aims again when ready.
     LaunchedEffect(gun.reloading) { if (gun.reloading) wantsAim = false }
@@ -105,9 +123,9 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 shot = shot,
                 hit = hit,
                 reloadEnd = gun.reloadEnd,
-                reloadDurationMs = spec.reloadMs,
+                reloadDurationMs = spec.reloadStepMs,
                 aiming = aiming,
-                range = RangeScene(yaw, pitch, targetHp == 0, hitAt),
+                range = RangeScene(yaw, pitch, targetHp == 0, hitAt, targetX),
             )
             Box(Modifier.fillMaxSize().pointerInput(sight) {
                 detectDragGestures { change, drag ->
@@ -118,20 +136,25 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                     pitch = (pitch - drag.y * degreesPerPixel).coerceIn(-15f, 16f)
                 }
             })
-            val hasTarget = targetHp > 0 && aimHits(yaw, pitch)
+            val zoom = 1f + (sight.zoom - 1f) * aim.value
+            val spread = if (spec.effect == WeaponEffect.SPREAD) {
+                RangeScene.targetPlaneOffset(SHOTGUN_VIEWPORT_RADIUS, zoom)
+            } else 0.0
+            val hasTarget = targetHp > 0 && aimHits(yaw, pitch, spread, targetX)
             RoundHud(
                 health = 100,
                 ammo = gun.ammo,
                 magazine = spec.magazine,
                 fireIntervalMs = spec.fireIntervalMs,
+                automatic = spec.automatic,
                 shotgunSpread = spec.effect == WeaponEffect.SPREAD,
                 eliminations = 0,
                 seconds = 0,
-                status = feedback ?: if (shot == 0L && yaw == 0f && pitch == 0f) "Drag to look around" else null,
+                status = feedback ?: if (sessionShots == 0L && yaw == 0f && pitch == 0f) "Drag to look around" else null,
                 reloading = gun.reloading,
                 reticle = if (hasTarget) ReticleResult.VISIBLE_PERSON else ReticleResult.NO_TARGET,
                 protected = false,
-                firingAllowed = !gun.reloading,
+                firingAllowed = gun.canFire,
                 hitEvent = hit,
                 mirrored = settings.mirrored,
                 sight = sight,
@@ -142,12 +165,14 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 onFire = fire@{
                     if (!gun.fire()) return@fire
                     shot++
+                    sessionShots++
                     if (!hasTarget) {
                         feedback = "Miss"
                         return@fire
                     }
                     val now = SystemClock.elapsedRealtime()
                     hit++
+                    sessionHits++
                     hitAt = now
                     if (firstHitAt == 0L) firstHitAt = now
                     val damage = minOf(targetHp, spec.damage)
@@ -155,7 +180,6 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                     feedback = when {
                         targetHp == 0 -> "Target down  −$damage"
                         spec.effect == WeaponEffect.CONCUSS -> "Concussed  −$damage"
-                        spec.effect == WeaponEffect.JAM -> "Jammed  −$damage"
                         spec.effect == WeaponEffect.FLINCH -> "Flinch  −$damage"
                         else -> "−$damage"
                     }
@@ -164,7 +188,7 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 onReload = gun::reload,
                 onMenu = onBack,
                 reloadDeadlineMs = gun.reloadEnd,
-                reloadDurationMs = spec.reloadMs,
+                reloadDurationMs = spec.reloadStepMs,
                 hudLayout = settings.hudLayout,
                 reloadEnabled = gun.canReload,
                 trainingHeader = {
@@ -173,7 +197,24 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("Target $targetHp / 100", color = AltPalette.WarmOffWhite,
                                     style = MaterialTheme.typography.labelLarge)
-                                val accuracy = if (shot == 0L) "–" else "${hit * 100 / shot}%"
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { movingTarget = !movingTarget }) {
+                                        Text(if (movingTarget) "Moving" else "Stationary")
+                                    }
+                                    TextButton(onClick = {
+                                        targetHp = 100
+                                        firstHitAt = 0
+                                        lastClearMs = null
+                                        feedback = null
+                                        yaw = 0f
+                                        pitch = 0f
+                                        sessionShots = 0
+                                        sessionHits = 0
+                                        hitAt = -1_000L
+                                        gun.reset()
+                                    }) { Text("Reset") }
+                                }
+                                val accuracy = if (sessionShots == 0L) "–" else "${sessionHits * 100 / sessionShots}%"
                                 Text(
                                     "Accuracy $accuracy" + (lastClearMs?.let { "  Last ${"%.1f".format(it / 1000.0)} s" } ?: ""),
                                     color = AltPalette.WarmOffWhite, style = MaterialTheme.typography.labelMedium,
@@ -187,12 +228,14 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
     }
 }
 
-private fun aimHits(yaw: Float, pitch: Float): Boolean {
+private fun aimHits(yaw: Float, pitch: Float, spread: Double, targetX: Float): Boolean {
     val horizontal = Math.toRadians(yaw.toDouble())
     val vertical = Math.toRadians(pitch.toDouble())
-    val x = RangeScene.TARGET_DISTANCE * tan(horizontal)
+    val x = RangeScene.TARGET_DISTANCE * tan(horizontal) - targetX
     val y = RangeScene.TARGET_DISTANCE * tan(vertical) / cos(horizontal)
-    return x * x + y * y <= RangeScene.TARGET_RADIUS * RangeScene.TARGET_RADIUS
+    fun onTarget(dx: Double, dy: Double): Boolean =
+        (x + dx) * (x + dx) + (y + dy) * (y + dy) <= RangeScene.TARGET_RADIUS * RangeScene.TARGET_RADIUS
+    return if (spread > 0) shotgunSpreadHits(spread, ::onTarget) else onTarget(0.0, 0.0)
 }
 
 @Composable

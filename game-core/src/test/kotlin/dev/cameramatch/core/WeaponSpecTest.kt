@@ -2,7 +2,6 @@ package dev.cameramatch.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -63,17 +62,25 @@ class WeaponSpecTest {
     }
 
     @Test
-    fun projectorJamDelaysTargetActiveReload() {
-        var state = activeDuel(WeaponSpec.PROJECTOR, WeaponSpec.RIFLE)
-        val t0 = state.lastAdvancedMs
-        // Player 2 fires one shot and starts reloading.
-        state = GameReducer.reduce(state, RoomInput.Action(2, Command.Shot(1, null)), t0).state
-        state = GameReducer.reduce(state, RoomInput.Action(2, Command.Reload(1)), t0 + 250).state
-        val reloadBefore = state.players.getValue(2).reloadUntil
-        assertNotNull(reloadBefore)
-
-        val hit = GameReducer.reduce(state, RoomInput.Action(1, Command.Shot(1, Target(2, 1))), t0 + 300)
-        assertEquals(reloadBefore!! + WeaponEffect.JAM_MS, hit.state.players.getValue(2).reloadUntil)
+    fun shotgunReloadAddsOneShellAndAcceptedShotCancelsTheRest() {
+        val initial = activeDuel(WeaponSpec.SHOTGUN, WeaponSpec.RIFLE)
+        val start = initial.lastAdvancedMs
+        val interval = WeaponSpec.SHOTGUN.fireIntervalMs
+        val step = WeaponSpec.SHOTGUN.reloadStepMs
+        val first = GameReducer.reduce(initial, RoomInput.Action(1, Command.Shot(1, null)), start)
+        val second = GameReducer.reduce(first.state, RoomInput.Action(1, Command.Shot(1, null)), start + interval)
+        val reloadAt = start + 2 * interval
+        val reload = GameReducer.reduce(second.state, RoomInput.Action(1, Command.Reload(1)), reloadAt)
+        val before = GameReducer.reduce(reload.state, RoomInput.Tick, reloadAt + step - 1)
+        assertEquals(4, before.state.players.getValue(1).ammo)
+        val chambered = GameReducer.reduce(before.state, RoomInput.Tick, reloadAt + step)
+        assertEquals(5, chambered.state.players.getValue(1).ammo)
+        assertEquals(reloadAt + 2 * step, chambered.state.players.getValue(1).reloadUntil)
+        val fire = GameReducer.reduce(chambered.state, RoomInput.Action(1, Command.Shot(1, null)), reloadAt + step)
+        assertTrue(fire.reply!!.accepted)
+        val settled = GameReducer.reduce(fire.state, RoomInput.Tick, reloadAt + 3 * step)
+        assertEquals(4, settled.state.players.getValue(1).ammo)
+        assertEquals(null, settled.state.players.getValue(1).reloadUntil)
     }
 
     @Test

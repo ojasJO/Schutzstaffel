@@ -93,7 +93,14 @@ object GameReducer {
                             ))
                             event(EventKind.RESPAWNED, due, player.slot, lifeId = life)
                         }
-                        player.reloadUntil == due -> update(player.copy(ammo = player.weapon.magazine, reloadUntil = null))
+                        player.reloadUntil == due -> {
+                            val weapon = player.weapon
+                            val ammo = if (weapon.loadsSingleRounds) player.ammo + 1 else weapon.magazine
+                            update(player.copy(
+                                ammo = ammo,
+                                reloadUntil = if (ammo < weapon.magazine) due + weapon.reloadStepMs else null,
+                            ))
+                        }
                         player.protectedUntil == due -> update(player.copy(protectedUntil = null))
                     }
                 }
@@ -204,7 +211,7 @@ object GameReducer {
         }
 
         private fun shot(player: PlayerState, command: Command.Shot, now: Long): Reply {
-            val failure = fireControlReason(player, command.shooterLifeId)
+            val failure = fireControlReason(player, command.shooterLifeId, firing = true)
             if (failure != null) return reject(failure, player)
             if (player.ammo == 0) return reject(Reason.EMPTY, player)
             if (now < player.nextFireAt - EARLY_TOLERANCE_MS) return reject(Reason.TOO_EARLY, player)
@@ -214,7 +221,7 @@ object GameReducer {
             var shooter = player.copy(
                 ammo = remaining,
                 nextFireAt = maxOf(now, player.nextFireAt) + spec.fireIntervalMs,
-                reloadUntil = if (remaining == 0) now + spec.reloadMs else null,
+                reloadUntil = if (remaining == 0) now + spec.reloadStepMs else null,
                 protectedUntil = null,
                 acceptedShots = player.acceptedShots + 1,
             )
@@ -236,12 +243,7 @@ object GameReducer {
                     } else {
                         target.nextFireAt
                     }
-                    val jammedReload = if (spec.effect == WeaponEffect.JAM && target.reloadUntil != null) {
-                        target.reloadUntil + WeaponEffect.JAM_MS
-                    } else {
-                        target.reloadUntil
-                    }
-                    update(target.copy(hp = health, nextFireAt = concussedNextFire, reloadUntil = jammedReload))
+                    update(target.copy(hp = health, nextFireAt = concussedNextFire))
                 }
             }
             update(shooter)
@@ -262,7 +264,7 @@ object GameReducer {
             if (failure != null) return reject(failure, player)
             val spec = player.weapon
             if (player.ammo == spec.magazine) return reject(Reason.MAGAZINE_FULL, player)
-            val reloading = player.copy(reloadUntil = now + spec.reloadMs)
+            val reloading = player.copy(reloadUntil = now + spec.reloadStepMs)
             update(reloading)
             return accept(reloading)
         }
@@ -275,12 +277,12 @@ object GameReducer {
             return accept(updated)
         }
 
-        private fun fireControlReason(player: PlayerState, lifeId: Long): Reason? = when {
+        private fun fireControlReason(player: PlayerState, lifeId: Long, firing: Boolean = false): Reason? = when {
             state.phase != Phase.ACTIVE -> Reason.WRONG_PHASE
             state.pausedAt != null -> Reason.PAUSED
             player.lifeId != lifeId -> Reason.STALE_LIFE
             player.hp == 0 -> Reason.ELIMINATED
-            player.reloadUntil != null -> Reason.RELOADING
+            player.reloadUntil != null && !(firing && player.weapon.loadsSingleRounds && player.ammo > 0) -> Reason.RELOADING
             else -> null
         }
 

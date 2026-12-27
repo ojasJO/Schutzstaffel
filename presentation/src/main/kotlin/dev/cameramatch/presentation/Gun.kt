@@ -18,17 +18,15 @@ private val magazineReload = listOf(
 /**
  * The looks and sounds of a gun. Its damage, fire rate, magazine and reload time are in WeaponSpec under the same name.
  * Sound times follow the reload clips in presentation/tools/import_guns.py. The names are saved in the player's settings.
- * [pitch] speeds up the shot sound slightly where two guns share one recording.
  */
 enum class Gun(
     val title: String,
     internal val fire: Int,
     internal val draw: Int,
     internal val reload: List<ReloadSound>,
-    internal val pitch: Float = 1f,
 ) {
     RIFLE("Rifle", R.raw.fire_rifle, R.raw.draw_rifle, magazineReload),
-    CARBINE("Carbine", R.raw.fire_rifle, R.raw.draw_rifle, magazineReload, pitch = 1.14f),
+    CARBINE("Carbine", R.raw.fire_carbine, R.raw.draw_rifle, magazineReload),
     SMG("SMG", R.raw.fire_smg, R.raw.draw_rifle, magazineReload),
     PISTOL(
         "Pistol", R.raw.fire_pistol, R.raw.draw_pistol,
@@ -44,8 +42,7 @@ enum class Gun(
     SHOTGUN(
         "Shotgun", R.raw.fire_shotgun, R.raw.draw_rifle,
         listOf(
-            R.raw.shell_one at 460, R.raw.shell_two at 800, R.raw.shell_three at 1_140,
-            R.raw.pump_back at 1_390, R.raw.pump_forward at 1_570,
+            R.raw.shell_one at 1_300,
         ),
     ),
     SNIPER(
@@ -54,11 +51,20 @@ enum class Gun(
             R.raw.bolt_lift at 100, R.raw.bolt_back at 200, R.raw.mag_out at 340, R.raw.mag_seat at 1_120,
             R.raw.bolt_forward at 1_320, R.raw.bolt_down at 1_500,
         ),
-    ),
-    PROJECTOR("Projector", R.raw.pulse, R.raw.draw_rifle, listOf(R.raw.slide at 350, R.raw.slide at 1_350));
+    );
 
-    /** The projector is one sealed device without finishes or attachments. */
-    val customizable get() = this != PROJECTOR
+    internal val cycle: List<ReloadSound>
+        get() = when (this) {
+            SHOTGUN -> listOf(R.raw.pump_back at 205, R.raw.pump_forward at 360)
+            SNIPER -> listOf(R.raw.bolt_lift at 240, R.raw.bolt_back at 340,
+                R.raw.bolt_forward at 570, R.raw.bolt_down at 690)
+            else -> emptyList()
+        }
+    internal val cycleMs get() = when (this) {
+        SHOTGUN -> 470L
+        SNIPER -> 800L
+        else -> FIRE_MS
+    }
 
     internal val asset get() = "guns/${name.lowercase()}.glb"
     val picture get() = "guns/${name.lowercase()}.webp"

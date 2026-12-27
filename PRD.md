@@ -30,7 +30,7 @@ No armor, inventory, grenades, healing, special powers, minimap, headshot multip
 
 ### Guns and customization
 
-A player can choose a rifle, carbine, submachine gun, pistol, revolver, shotgun, sniper rifle or the original projector from the home screen. Each gun has its own damage, fire interval, magazine and reload time, listed in section 3. The room receives the chosen gun and enforces its numbers.
+A player can choose a rifle, carbine, submachine gun, pistol, revolver, shotgun, or sniper rifle from the home screen. Each gun has its own damage, fire interval, magazine and reload time, listed in section 3. The room receives the chosen gun and enforces its numbers.
 
 Each gun can have a skin, a silencer or compensator, and iron sights, a red dot, a holographic sight or a 3x scope. These parts are saved on the phone and never sent to the room. They change looks, sound and zoom, and never damage, fire rate or reload time.
 
@@ -43,7 +43,7 @@ The sight button zooms the camera. The scope gives 3x on every gun and the other
 3. **Lobby.** Host selects mode, duration and team assignments. Clients report build compatibility, camera readiness and local model warm-up. The host sees readiness flags only. Any roster or team change invalidates affected readiness.
 4. **Calibration.** Check preview orientation, light, usable frame age and player distinguishability. Show a test outline only on the scanning phone. In a duel, confirm a private two-person area. In group mode, complete section 6.
 5. **Countdown.** Lock the roster and rules. The authority sends a future start time. Show five seconds of countdown and disable fire. A disconnect before start returns everyone to the lobby.
-6. **Play.** Hold to fire, release to stop, tap reload. Real cover may obscure people. Do not award hits from an invisible tracked position. Keep eyes on the surroundings and use walking movement. Exclude roads, stairs, obstacles likely to cause falls and uninvolved people from the play area.
+6. **Play.** Hold to fire with automatic weapons or tap once per shot with semi-automatic weapons. Tap reload. Real cover may obscure people. Do not award hits from an invisible tracked position. Keep eyes on the surroundings and use walking movement. Exclude roads, stairs, obstacles likely to cause falls and uninvolved people from the play area.
 7. **Elimination.** Disable input, keep the camera visible and show the respawn timer. The player remains physically in the play area. No virtual teleportation or enforced spawn location.
 8. **Results.** Show final scores, eliminations, deaths and confirmed hits divided by accepted shots. Rematch creates a new match ID and resets state. Recheck calibration if clothing, participants or lighting changed.
 
@@ -87,15 +87,14 @@ White reticle means no valid target. Small inward brackets indicate a locally el
 | Submachine gun | 12 | 100 ms | 32 | 1.8 s | None |
 | Pistol | 20 | 180 ms | 15 | 1.3 s | None |
 | Revolver | 35 | 420 ms | 6 | 2.2 s | None |
-| Shotgun | 50 | 700 ms | 6 | 2.4 s | None |
+| Shotgun | 50 | 700 ms | 6 | 520 ms per shell | None |
 | Sniper rifle | 75 | 1050 ms | 5 | 2.6 s | Delays the target's next shot by 0.4 s |
-| Projector | 18 | 190 ms | 20 | 1.7 s | Delays the target's reload by 0.3 s |
 
-`WeaponSpec.kt` holds these numbers. Its stagger, flinch and spread effects are names only. The shotgun draws a wide ring, but a round still needs the centre of the reticle on the opponent. With the rifle, five hits eliminate a full-health player and the ideal time from first to fifth shot is 800 ms. A full magazine fires its last round at 4.8 seconds. The earliest following round is at 6.8 seconds after automatic reload. Use those values in deterministic tests.
+`WeaponSpec.kt` holds these numbers. The shotgun spread ring is used for hit checks in virtual practice, camera practice, and duels. A valid center hit or at least two outer samples on one eligible opponent count as one hit. A bystander under the center reticle blocks the shot. Group modes retain their center-reticle attribution. The sniper has a fixed 3x scope, and the shotgun has a fixed muzzle. With the rifle, five hits eliminate a full-health player and the ideal time from first to fifth shot is 800 ms. A full magazine fires its last round at 4.8 seconds. The earliest following round is at 6.8 seconds after automatic reload. Use those values in deterministic tests.
 
 - Room lifecycle follows Lobby → Calibration → Countdown → Active → Results → Closed. A rematch returns to Lobby. A LAN host shutdown or unrecoverable outage can enter Aborted.
 - Player lifecycle follows Joining → Ready → Alive → Eliminated → Protected → Alive. Protected players can fire. A separate connectivity flag prevents disconnected clients from submitting inputs.
-- Weapon lifecycle follows Ready → Cooldown → Ready, or Reloading → Ready. Death cancels reload. Reject manual reload when full, already reloading or dead. Holding fire resumes after reload if the pointer remains active. Release is mandatory after death or reconnect.
+- Weapon lifecycle follows Ready → Cooldown → Ready, or Reloading → Ready. The shotgun inserts one shell every 520 ms and can interrupt loading with an accepted shot when at least one shell is loaded. Death cancels reload. Reject manual reload when full, already reloading or dead. Automatic weapons can repeat shots while Fire is held and the controls permit firing. Release is mandatory after death or reconnect.
 - Process each accepted shot once in authority order. First valid elimination wins a simultaneous exchange. Reject later shots from an already eliminated shooter. Never transfer damage to a new life.
 - Time advances on a monotonic authority clock. The match interval is half-open. A command received at the end deadline is too late. A team gets one point per enemy elimination. Retain departed players' earned points in results.
 

@@ -78,8 +78,7 @@ internal class Piece(private val studio: Studio, bytes: ByteBuffer, wait: Boolea
 
 /** A gun with its attachments and finish. It can be drawn once [ready] has returned true. */
 internal class GunModel(private val studio: Studio, var loadout: Loadout, files: GunFiles) {
-    // Only the projector has no textures, and an empty background load would never report that it finished.
-    private val gun = Piece(studio, files.gun, wait = !loadout.gun.customizable)
+    private val gun = Piece(studio, files.gun, wait = false)
     private val muzzle = files.muzzle?.let { Piece(studio, it, wait = false) }
     private val sight = files.sight?.let { Piece(studio, it, wait = false) }
     private var paint = files.paint

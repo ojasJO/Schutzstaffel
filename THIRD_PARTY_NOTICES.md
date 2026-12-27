@@ -26,7 +26,6 @@ The sights and muzzle devices are fc-weapons' own work under CC0 1.0: `suppresso
 
 This project's own work:
 
-- `projector.glb`, made by `presentation/tools/generate_projector.py`.
 - The patterns in `assets/skins/`, made by `presentation/tools/make_skins.py`. The painted sheets in its gun folders also contain the textures of the gun, so the gun's credit applies to them.
 - The small pictures `*.webp` in `assets/guns/` and `assets/attachments/`, which show the models above.
 
@@ -60,9 +59,20 @@ The recordings were already trimmed into short cues by [zees-games/fc-weapons](h
 | `shell_one`, `shell_two`, `shell_three` | [SPAS 12 loaded with 3 shells](https://freesound.org/s/882671/) | serøutōnin--deprivəd |
 | `draw_pistol`, `draw_rifle` | [Gun draw from a holster](https://freesound.org/s/239959/) | huddwink |
 
-Changes: each `fire_` file mixes three fc-weapons layers of the same shot into one and shortens it to 0.55 seconds. `fire_silenced` keeps the low part of `fire_pistol` and adds the slide from `slide_forward`. The other files are unchanged copies of the fc-weapons cues.
+The standard firing cues are unchanged copies of the pinned fc-weapons `body_1.ogg` layer for each gun. `fire_carbine.ogg` uses the Carbine layer, credited to [Michel Baradari](https://opengameart.org/content/chaingun-pistol-rifle-shotgun-shots) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The other six layers retain the Free Firearm Sound Library credits above.
 
-`confirm.wav`, `impact.wav`, `pulse.wav` and `slide.wav` are this project's own work.
+The suppressed cues use the following CC0 Freesound clips, converted from the published high-quality previews with FFmpeg. The pistol clip skips its initial silence. The SMG clip uses the first report with a short end fade.
+
+| File | Source |
+|---|---|
+| `fire_silenced.ogg` | [Gun Silencer shot by Sess8it](https://freesound.org/people/Sess8it/sounds/532286/) |
+| `fire_suppressed_rifle.ogg` | [Assault rifle suppressor gunshot by SubwaySandwitch420](https://freesound.org/people/SubwaySandwitch420/sounds/539141/) |
+| `fire_suppressed_carbine.ogg` | [Silenced Gunshot 3 by morganpurkis](https://freesound.org/people/morganpurkis/sounds/381569/) |
+| `fire_suppressed_smg.ogg` | [Silenced Submachine gun by Kodack](https://freesound.org/people/Kodack/sounds/257364/) |
+| `fire_suppressed_revolver.ogg` | [Silenced Gunshot 2 by morganpurkis](https://freesound.org/people/morganpurkis/sounds/380185/) |
+| `fire_suppressed_sniper.ogg` | [Sniper Shot Muffled by qubodup](https://freesound.org/people/qubodup/sounds/815477/) |
+
+`confirm.wav` and `impact.wav` are this project's own work.
 
 ## Font
 

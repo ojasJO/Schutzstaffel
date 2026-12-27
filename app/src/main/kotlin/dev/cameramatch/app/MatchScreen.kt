@@ -165,7 +165,10 @@ internal fun MatchScreen(
     val evaluated = when {
         center == null || generation == null -> ReticleResult.STALE
         groupMode -> assessGroupReticle(current, center, evalNanos, checkNotNull(generation), maxFrameAge).result
-        else -> assessReticle(current, center, evalNanos, checkNotNull(generation), maxFrameAge)
+        else -> assessReticle(
+            current, center, evalNanos, checkNotNull(generation), maxFrameAge,
+            shotgunSpread = round && own?.spec?.effect == WeaponEffect.SPREAD,
+        )
     }
 
     if (scanning && permission == CameraPermission.Granted && client.welcome == null) {
@@ -270,7 +273,7 @@ internal fun MatchScreen(
                         hit = hitEvent,
                         damage = if (client.damageEvent?.targetSlot == own.slot) client.hitEventId else 0L,
                         reloadEnd = if (reloading) now + (own.reloadUntilMs - authorityNow) else 0L,
-                        reloadDurationMs = spec.reloadMs,
+                        reloadDurationMs = spec.reloadStepMs,
                         alive = own.health > 0,
                         aiming = aiming,
                     )
@@ -280,7 +283,8 @@ internal fun MatchScreen(
                     ammo = client.displayAmmo,
                     magazine = spec.magazine,
                     fireIntervalMs = spec.fireIntervalMs,
-                    shotgunSpread = spec.effect == WeaponEffect.SPREAD,
+                    automatic = spec.automatic,
+                    shotgunSpread = !groupMode && spec.effect == WeaponEffect.SPREAD,
                     eliminations = own.eliminations,
                     seconds = ((state.endsAtMs - authorityNow + 999) / 1000).coerceAtLeast(0),
                     status = when {
@@ -290,14 +294,14 @@ internal fun MatchScreen(
                         own.health == 0 -> "Respawn in ${((own.respawnAtMs - authorityNow + 999) / 1000).coerceAtLeast(0)}"
                         modelFailure != null -> modelFailure
                         !focused -> "Tap the screen to resume firing."
-                        !lastFresh -> "Camera results are stale. Hold steady or improve lighting."
+                        !lastFresh -> "Hold steady or move into better light"
                         evaluated == ReticleResult.OTHER_PERSON -> "Someone else is in the way."
                         else -> null
                     },
                     reloading = reloading,
                     reticle = evaluated,
                     protected = protected,
-                    firingAllowed = firingAllowed,
+                    firingAllowed = firingAllowed && (!reloading || (spec.loadsSingleRounds && client.displayAmmo > 0)),
                     hitEvent = hitEvent,
                     mirrored = settings.mirrored,
                     sight = loadout.sight,
@@ -307,8 +311,9 @@ internal fun MatchScreen(
                     onAim = { wantsAim = !wantsAim },
                     hudLayout = settings.hudLayout,
                     reloadDeadlineMs = if (reloading) now + (own.reloadUntilMs - authorityNow) else 0L,
-                    reloadDurationMs = spec.reloadMs,
+                    reloadDurationMs = spec.reloadStepMs,
                     onFire = shoot,
+                    reloadEnabled = firingAllowed && !reloading && client.displayAmmo < spec.magazine,
                     onReload = client::reload,
                     onMenu = { menu = true },
                 )
@@ -748,11 +753,14 @@ internal fun MatchScreen(
                                                 }
                                                 if (owner) Button(
                                                     onClick = client::rematch,
+                                                    enabled = client.connected,
                                                     colors = primaryPillColors(),
                                                     shape = RoundedCornerShape(6.dp),
                                                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
                                                     modifier = Modifier.heightIn(min = 38.dp),
                                                 ) { Text("Rematch") }
+                                                else Text("Waiting for the host to start a rematch", color = inkMuted,
+                                                    style = MaterialTheme.typography.bodySmall)
                                             }
                                             if (state.rules.mode == MatchMode.MATCH_MODE_TEAMS && state.teamScoresCount > 0) {
                                                 Text(
@@ -836,7 +844,7 @@ private fun OpponentScan(scan: LookScan?, scanned: Boolean, done: Boolean, onSta
     Text(
         when {
             done -> "Scan complete. Waiting for the other player."
-            scan == null && scanned -> "The last scan still fits if they wear the same clothes."
+            scan == null && scanned -> "Same opponent, outfit, and lighting? Use the saved scan."
             else -> when (scan?.hint) {
                 null, ScanHint.AIM_AT_OPPONENT ->
                     "Keep the other player in the crosshair while they turn around once. Then swap."
@@ -858,7 +866,7 @@ private fun OpponentScan(scan: LookScan?, scanned: Boolean, done: Boolean, onSta
             trackColor = AltPalette.WarmOffWhite.copy(alpha = 0.18f),
             drawStopIndicator = {},
         )
-        scanned -> Button(onDone, wide, colors = gold, shape = RoundedCornerShape(6.dp)) { Text("Use the last scan") }
+        scanned -> Button(onDone, wide, colors = gold, shape = RoundedCornerShape(6.dp)) { Text("Use saved scan") }
     }
     if (!done) {
         val restart = {
@@ -1446,6 +1454,7 @@ internal fun RoundHud(
     ammo: Int,
     magazine: Int,
     fireIntervalMs: Long,
+    automatic: Boolean,
     shotgunSpread: Boolean,
     eliminations: Int,
     seconds: Long,
@@ -1472,6 +1481,7 @@ internal fun RoundHud(
 ) {
     var held by remember { mutableStateOf(false) }
     var confirmed by remember { mutableStateOf(false) }
+    var shownHit by remember { mutableLongStateOf(hitEvent) }
     var reloadProgress by remember { mutableFloatStateOf(0f) }
     val deadline by rememberUpdatedState(reloadDeadlineMs)
     LaunchedEffect(reloading, reloadDurationMs) {
@@ -1483,16 +1493,18 @@ internal fun RoundHud(
         }
     }
     val fire by rememberUpdatedState(onFire)
-    LaunchedEffect(held, firingAllowed, fireIntervalMs) {
+    LaunchedEffect(held, firingAllowed, fireIntervalMs, automatic) {
         if (!firingAllowed) held = false
-        while (held && firingAllowed) {
+        while (held && firingAllowed && automatic) {
             delay(fireIntervalMs)
             if (held && firingAllowed) fire()
         }
     }
     LaunchedEffect(hitEvent) {
         confirmed = false
-        if (hitEvent > 0) {
+        val newHit = hitEvent > shownHit
+        shownHit = hitEvent
+        if (newHit) {
             confirmed = true
             delay(180)
             confirmed = false
@@ -1595,7 +1607,7 @@ internal fun RoundHud(
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Text(
-                            if (reloading) "Reloading" else "$ammo",
+                            "$ammo",
                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum", fontFamily = TacticalHeadingFont),
                             color = AltPalette.WarmOffWhite,
                         )

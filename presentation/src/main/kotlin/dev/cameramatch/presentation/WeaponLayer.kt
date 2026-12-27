@@ -13,6 +13,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -52,6 +54,18 @@ fun WeaponLayer(
     val playback = remember { Playback(signals) }
     val currentVolume by rememberUpdatedState(volume)
     val currentEnd by rememberUpdatedState(reloadEnd)
+    var cycleShot by remember { mutableLongStateOf(shot) }
+    LaunchedEffect(gun, shot, alive) {
+        val advanced = shot > cycleShot
+        cycleShot = shot
+        if (alive && advanced) {
+            val start = SystemClock.elapsedRealtime()
+            for (sound in gun.cycle) {
+                delay(start + sound.atMs - SystemClock.elapsedRealtime())
+                playback.audio?.play(sound.sample, currentVolume)
+            }
+        }
+    }
     DisposableEffect(context, gun, loadout.fireSound) {
         val audio = Audio(context.applicationContext, gun, loadout.fireSound)
         playback.audio = audio
@@ -71,7 +85,6 @@ fun WeaponLayer(
                     Cue.DRAW -> gun.draw
                 },
                 volume,
-                if (cue == Cue.FIRE) gun.pitch else 1f,
             )
             if (haptics) {
                 val feedback = when (cue) {
@@ -85,7 +98,7 @@ fun WeaponLayer(
         }
     }
     // Leaving the reload, by death, reconnecting or finishing it, cancels the sounds that remain.
-    LaunchedEffect(gun, alive && reloadEnd > 0, reloadDurationMs) {
+    LaunchedEffect(gun, alive && reloadEnd > 0, reloadDurationMs, if (gun == Gun.SHOTGUN) reloadEnd else 0L) {
         if (!alive || currentEnd <= 0) return@LaunchedEffect
         val start = SystemClock.elapsedRealtime()
         for (sound in gun.reloadSounds(currentEnd, start, reloadDurationMs)) {
@@ -141,7 +154,7 @@ internal class Audio(context: Context, gun: Gun, fire: Int) {
     private val samples: Map<Int, Int>
 
     init {
-        val sounds = listOf(fire, gun.draw, R.raw.confirm, R.raw.impact) + gun.reload.map { it.sample }
+        val sounds = listOf(fire, gun.draw, R.raw.confirm, R.raw.impact) + (gun.reload + gun.cycle).map { it.sample }
         samples = sounds.distinct().associateWith { pool.load(context, it, 1) }
         pool.setOnLoadCompleteListener { _, id, status ->
             if (status == 0) loaded += id
@@ -153,11 +166,11 @@ internal class Audio(context: Context, gun: Gun, fire: Int) {
         }
     }
 
-    fun play(sample: Int, volume: Float, rate: Float = 1f) {
+    fun play(sample: Int, volume: Float) {
         val id = samples.getValue(sample)
         if (id !in loaded) {
             if (sample == drawSample) waitingDraw = volume
-        } else if (volume > 0f) pool.play(id, volume, volume, 1, 0, rate)
+        } else if (volume > 0f) pool.play(id, volume, volume, 1, 0, 1f)
     }
 
     fun release() = pool.release()

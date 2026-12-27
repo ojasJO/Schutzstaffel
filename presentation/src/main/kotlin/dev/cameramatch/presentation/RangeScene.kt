@@ -14,10 +14,14 @@ data class RangeScene(
     val pitch: Float,
     val targetDown: Boolean,
     val hitAtMs: Long,
+    val targetX: Float = 0f,
 ) {
     companion object {
         const val TARGET_DISTANCE = 6f
         const val TARGET_RADIUS = 0.55f
+
+        fun targetPlaneOffset(viewportFraction: Double, zoom: Float): Double =
+            2 * TARGET_DISTANCE * tan(Math.toRadians(HAND_FOV / 2)) * viewportFraction / zoom
     }
 }
 
@@ -98,7 +102,7 @@ internal class TrainingRoom(private val studio: Studio) {
         }
         animator.updateBoneMatrices()
         Matrix.setIdentityM(place, 0)
-        Matrix.translateM(place, 0, 0f, if (range.targetDown) -1.03f else 0f, -RangeScene.TARGET_DISTANCE)
+        Matrix.translateM(place, 0, range.targetX, if (range.targetDown) -1.03f else 0f, -RangeScene.TARGET_DISTANCE)
         if (range.targetDown) Matrix.rotateM(place, 0, 65f, 1f, 0f, 0f)
         val transforms = engine.transformManager
         transforms.setTransform(transforms.getInstance(drone.root), place)

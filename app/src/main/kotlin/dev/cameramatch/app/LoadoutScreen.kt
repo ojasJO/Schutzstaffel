@@ -65,8 +65,9 @@ import androidx.compose.ui.unit.dp
 import dev.cameramatch.presentation.Finish
 import dev.cameramatch.presentation.Gun
 import dev.cameramatch.presentation.Loadout
-import dev.cameramatch.presentation.Muzzle
 import dev.cameramatch.presentation.Sight
+import dev.cameramatch.presentation.availableMuzzles
+import dev.cameramatch.presentation.availableSights
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -86,7 +87,7 @@ internal fun LoadoutControls(
 ) {
     val loadout = settings.loadout
     var chosenPart by rememberSaveable { mutableStateOf(Part.GUN) }
-    val part = if (loadout.gun.customizable) chosenPart else Part.GUN
+    val part = chosenPart
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().safeDrawingPadding().padding(start = 12.dp, end = 20.dp, top = 6.dp),
@@ -106,7 +107,8 @@ internal fun LoadoutControls(
                 val spec = loadout.gun.spec
                 Text(
                     "${spec.damage} damage, ${spec.magazine} rounds, ${spec.roundsPerMinute} a minute, " +
-                        "${spec.reloadMs / 1_000f} s reload",
+                        (if (spec.loadsSingleRounds) "${spec.reloadStepMs / 1_000f} s per shell" else "${spec.reloadMs / 1_000f} s reload") +
+                            if (spec.automatic) " / Hold to fire" else " / Tap to fire",
                     style = MaterialTheme.typography.bodyMedium,
                     color = StageMuted,
                 )
@@ -125,7 +127,7 @@ internal fun LoadoutControls(
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to StageBlack.copy(alpha = 0.92f), 1f to StageBlack)),
         ) {
             Row(Modifier.selectableGroup().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (entry in Part.entries) if (entry == Part.GUN || loadout.gun.customizable) {
+                for (entry in Part.entries) {
                     PartTab(entry.title, entry == part) { chosenPart = entry }
                 }
             }
@@ -144,8 +146,14 @@ private fun options(part: Part, settings: GameSettings): List<Option> {
             Option(it.title, it.picture, it == current.gun, settings.loadouts.getValue(it), "${it.spec.damage} damage")
         }
         Part.FINISH -> Finish.entries.map { Option(it.title, it.picture ?: current.gun.picture, it == current.finish, current.copy(finish = it)) }
-        Part.MUZZLE -> Muzzle.entries.map { Option(it.title, it.picture, it == current.muzzle, current.copy(muzzle = it)) }
-        Part.SIGHT -> Sight.entries.map { Option(it.title, it.picture, it == current.sight, current.copy(sight = it), zoom(it)) }
+        Part.MUZZLE -> current.gun.availableMuzzles.map {
+            Option(it.title, it.picture, it == current.muzzle, current.copy(muzzle = it),
+                "Fixed muzzle".takeIf { current.gun.availableMuzzles.size == 1 })
+        }
+        Part.SIGHT -> current.gun.availableSights.map {
+            val note = if (current.gun.availableSights.size == 1) "Fixed sight" else zoom(it)
+            Option(it.title, it.picture, it == current.sight, current.copy(sight = it), note)
+        }
     }
 }
 
@@ -189,7 +197,7 @@ private fun OptionRow(options: List<Option>, onChange: (Loadout) -> Unit) {
         state = list,
         contentPadding = PaddingValues(start = 28.dp, end = 28.dp, top = 6.dp, bottom = 18.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) { items(options, key = { it.title }) { OptionCard(it) { onChange(it.result) } } }
+    ) { items(options, key = { it.title }) { OptionCard(it) { if (!it.chosen) onChange(it.result) } } }
 }
 
 @Composable

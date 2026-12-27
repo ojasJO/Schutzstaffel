@@ -45,7 +45,6 @@ internal fun WeaponType.core(): dev.cameramatch.core.WeaponSpec? = when (this) {
     WeaponType.WEAPON_TYPE_REVOLVER -> dev.cameramatch.core.WeaponSpec.REVOLVER
     WeaponType.WEAPON_TYPE_SHOTGUN -> dev.cameramatch.core.WeaponSpec.SHOTGUN
     WeaponType.WEAPON_TYPE_SNIPER -> dev.cameramatch.core.WeaponSpec.SNIPER
-    WeaponType.WEAPON_TYPE_PROJECTOR -> dev.cameramatch.core.WeaponSpec.PROJECTOR
     WeaponType.WEAPON_TYPE_UNSPECIFIED, WeaponType.UNRECOGNIZED -> null
 }
 

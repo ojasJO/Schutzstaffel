@@ -9,8 +9,8 @@ class LoadoutTest {
     private val assets = File("src/main/assets")
 
     @Test fun everyChoiceSurvivesBeingSaved() {
-        for (gun in Gun.entries.filter { it.customizable }) for (finish in Finish.entries) for (muzzle in Muzzle.entries) {
-            for (sight in Sight.entries) {
+        for (gun in Gun.entries) for (finish in Finish.entries) for (muzzle in gun.availableMuzzles) {
+            for (sight in gun.availableSights) {
                 val loadout = Loadout(gun, finish, muzzle, sight)
                 assertEquals(loadout, Loadout.restore(gun, loadout.saved()))
             }
@@ -24,8 +24,13 @@ class LoadoutTest {
             Loadout(Gun.RIFLE, Finish.GOLD, Muzzle.STANDARD, Sight.HOLO),
             Loadout.restore(Gun.RIFLE, "GOLD,FLAMETHROWER,HOLO,SOMETHING_NEWER"),
         )
-        // The projector cannot be changed, whatever was saved.
-        assertEquals(Loadout(Gun.PROJECTOR), Loadout.restore(Gun.PROJECTOR, "GOLD,SILENCER,SCOPE"))
+        assertEquals(Gun.RIFLE, Gun.saved("PROJECTOR"))
+    }
+
+    @Test fun incompatibleSavedPartsFallBackToFixedEquipment() {
+        assertEquals(Sight.SCOPE, Loadout.restore(Gun.SNIPER, "GOLD,STANDARD,HOLO").sight)
+        assertEquals(Muzzle.STANDARD, Loadout.restore(Gun.SHOTGUN, "GOLD,SILENCER,IRON").muzzle)
+        assertEquals(Sight.IRON, Loadout.restore(Gun.REVOLVER, "GOLD,STANDARD,SCOPE").sight)
     }
 
     @Test fun zoomDependsOnTheSightAndNeverPassesTheLimit() {
@@ -39,7 +44,7 @@ class LoadoutTest {
             Finish.entries.mapNotNull { it.picture } +
             Muzzle.entries.flatMap { listOfNotNull(it.asset, it.picture) } +
             Sight.entries.flatMap { listOfNotNull(it.asset, it.picture) } +
-            Gun.entries.filter { it.customizable }.flatMap { gun ->
+            Gun.entries.flatMap { gun ->
                 val folder = "skins/${gun.name.lowercase()}"
                 Finish.entries.filter { it != Finish.FACTORY }.map { "$folder/${it.name.lowercase()}.jpg" } +
                     listOf("$folder/surface_metal.jpg", "$folder/surface_paint.jpg")
