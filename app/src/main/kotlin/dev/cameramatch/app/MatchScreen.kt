@@ -437,6 +437,7 @@ internal fun MatchScreen(
                         if (client.welcome == null) {
                             MenuScreenHeader(
                                 title = if (online) "Internet play" else stringResource(R.string.play_together),
+                                centered = !online,
                                 onBack = goHome,
                                 trailingAction = if (BuildConfig.DEBUG && onOpenMock != null) {
                                     {

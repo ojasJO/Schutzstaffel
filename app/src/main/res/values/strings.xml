@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">ALT REALITY</string>
     <string name="game_tagline">Touch grass without going AFK</string>
-    <string name="play_together">Play together</string>
+    <string name="play_together">Play Together</string>
     <string name="customise">Change gun</string>
     <string name="how_to_play">How to play</string>
     <string name="settings">Settings</string>
