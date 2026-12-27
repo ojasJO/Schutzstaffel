@@ -25,6 +25,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -242,22 +244,32 @@ private fun HomeControls(
         val compact = maxHeight < 320.dp
         val brand: @Composable () -> Unit = {
             Column {
-                Text(
+                BasicText(
                     stringResource(R.string.app_name),
                     style = MaterialTheme.typography.displayLarge.copy(
                         fontFamily = StageWordmark,
                         fontSize = if (large || compact) 44.sp else 56.sp,
-                        lineHeight = if (large || compact) 44.sp else 54.sp,
+                        lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
                         letterSpacing = (-0.5).sp,
                         fontWeight = FontWeight.Black,
+                        color = AltPalette.WarmOffWhite,
                     ),
-                    color = AltPalette.WarmOffWhite,
+                    autoSize = TextAutoSize.StepBased(29.sp, if (large || compact) 44.sp else 56.sp, 1.sp),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.semantics { heading() },
                 )
-                Text(
+                BasicText(
                     stringResource(R.string.game_tagline).uppercase(Locale.ROOT),
-                    style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.9.sp),
-                    color = StageMuted.copy(alpha = 0.80f),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.sp, lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
+                        letterSpacing = 0.9.sp, color = StageMuted.copy(alpha = 0.80f),
+                    ),
+                    autoSize = TextAutoSize.StepBased(9.sp, 12.sp, 0.5.sp),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -270,12 +282,12 @@ private fun HomeControls(
         if (wide) {
             Row(Modifier.fillMaxSize()) {
                 Column(
-                    Modifier.weight(0.43f).padding(top = if (compact) 24.dp else 46.dp, end = 20.dp),
+                    Modifier.weight(0.41f).padding(top = if (compact) 24.dp else 46.dp, end = 20.dp),
                 ) {
                     Box(Modifier.arrive(0f)) { brand() }
                     Box(Modifier.padding(top = if (compact) 26.dp else 38.dp).arrive(0.18f)) { actions() }
                 }
-                Box(Modifier.weight(0.57f).fillMaxHeight()) {
+                Box(Modifier.weight(0.59f).fillMaxHeight()) {
                     GunLabel(settings, { activate(onLoadout) },
                         Modifier.align(Alignment.BottomEnd).fillMaxWidth().padding(start = 14.dp).arrive(0.25f))
                 }
@@ -378,10 +390,17 @@ private fun StageButton(text: String, icon: StageSymbol, main: Boolean, still: B
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 StageGlyph(icon, ink)
-                Text(
+                BasicText(
                     text.uppercase(Locale.ROOT),
-                    fontSize = if (main) 21.sp else 16.sp, letterSpacing = 0.7.sp,
-                    fontFamily = StageWordmark, fontWeight = FontWeight.Bold, color = ink,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
+                        fontSize = if (main) 21.sp else 16.sp,
+                        letterSpacing = 0.7.sp, fontFamily = StageWordmark, fontWeight = FontWeight.Bold, color = ink,
+                    ),
+                    autoSize = TextAutoSize.StepBased(12.sp, if (main) 21.sp else 16.sp, 0.5.sp),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 if (main) StageGlyph(StageSymbol.Arrow, ink)
