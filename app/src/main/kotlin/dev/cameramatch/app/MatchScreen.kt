@@ -294,7 +294,7 @@ internal fun MatchScreen(
                         own.health == 0 -> "Respawn in ${((own.respawnAtMs - authorityNow + 999) / 1000).coerceAtLeast(0)}"
                         modelFailure != null -> modelFailure
                         !focused -> "Tap the screen to resume firing."
-                        !lastFresh -> "Camera results are stale. Hold steady or improve lighting."
+                        !lastFresh -> "Hold steady or move into better light"
                         evaluated == ReticleResult.OTHER_PERSON -> "Someone else is in the way."
                         else -> null
                     },
@@ -753,11 +753,14 @@ internal fun MatchScreen(
                                                 }
                                                 if (owner) Button(
                                                     onClick = client::rematch,
+                                                    enabled = client.connected,
                                                     colors = primaryPillColors(),
                                                     shape = RoundedCornerShape(6.dp),
                                                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
                                                     modifier = Modifier.heightIn(min = 38.dp),
                                                 ) { Text("Rematch") }
+                                                else Text("Waiting for the host to start a rematch", color = inkMuted,
+                                                    style = MaterialTheme.typography.bodySmall)
                                             }
                                             if (state.rules.mode == MatchMode.MATCH_MODE_TEAMS && state.teamScoresCount > 0) {
                                                 Text(
@@ -841,7 +844,7 @@ private fun OpponentScan(scan: LookScan?, scanned: Boolean, done: Boolean, onSta
     Text(
         when {
             done -> "Scan complete. Waiting for the other player."
-            scan == null && scanned -> "The last scan still fits if they wear the same clothes."
+            scan == null && scanned -> "Same opponent, outfit, and lighting? Use the saved scan."
             else -> when (scan?.hint) {
                 null, ScanHint.AIM_AT_OPPONENT ->
                     "Keep the other player in the crosshair while they turn around once. Then swap."
@@ -863,7 +866,7 @@ private fun OpponentScan(scan: LookScan?, scanned: Boolean, done: Boolean, onSta
             trackColor = AltPalette.WarmOffWhite.copy(alpha = 0.18f),
             drawStopIndicator = {},
         )
-        scanned -> Button(onDone, wide, colors = gold, shape = RoundedCornerShape(6.dp)) { Text("Use the last scan") }
+        scanned -> Button(onDone, wide, colors = gold, shape = RoundedCornerShape(6.dp)) { Text("Use saved scan") }
     }
     if (!done) {
         val restart = {
@@ -1451,10 +1454,10 @@ internal fun RoundHud(
     ammo: Int,
     magazine: Int,
     fireIntervalMs: Long,
+    automatic: Boolean,
     shotgunSpread: Boolean,
     eliminations: Int,
     seconds: Long,
-    automatic: Boolean,
     status: String?,
     reloading: Boolean,
     reticle: ReticleResult,
@@ -1478,6 +1481,7 @@ internal fun RoundHud(
 ) {
     var held by remember { mutableStateOf(false) }
     var confirmed by remember { mutableStateOf(false) }
+    var shownHit by remember { mutableLongStateOf(hitEvent) }
     var reloadProgress by remember { mutableFloatStateOf(0f) }
     val deadline by rememberUpdatedState(reloadDeadlineMs)
     LaunchedEffect(reloading, reloadDurationMs) {
@@ -1498,7 +1502,9 @@ internal fun RoundHud(
     }
     LaunchedEffect(hitEvent) {
         confirmed = false
-        if (hitEvent > 0) {
+        val newHit = hitEvent > shownHit
+        shownHit = hitEvent
+        if (newHit) {
             confirmed = true
             delay(180)
             confirmed = false

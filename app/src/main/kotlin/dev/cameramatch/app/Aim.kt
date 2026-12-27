@@ -136,10 +136,10 @@ internal fun AimPicture(
                 size.minDimension * SHOTGUN_VIEWPORT_RADIUS.toFloat(), style = Stroke(1.4.dp.toPx()))
         }
         if (confirmed) for ((x, y) in Diagonals) {
-            drawLine(
-                AltPalette.ChampagneGold, center + Offset(x, y) * 4.dp.toPx(), center + Offset(x, y) * 11.dp.toPx(),
-                2.4.dp.toPx(), StrokeCap.Round,
-            )
+            val from = center + Offset(x, y) * 5.dp.toPx()
+            val to = center + Offset(x, y) * 12.dp.toPx()
+            drawLine(Color.Black.copy(alpha = 0.75f), from, to, 4.dp.toPx(), StrokeCap.Round)
+            drawLine(AltPalette.WarmOffWhite, from, to, 2.dp.toPx(), StrokeCap.Round)
         }
     }
 }

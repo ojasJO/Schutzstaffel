@@ -176,7 +176,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
                     is CameraStatus.Failed -> camera.reason
                     CameraStatus.Starting -> "Starting camera…"
                     CameraStatus.Streaming -> modelStatus.ifBlank {
-                        feedback ?: if (live == ReticleResult.STALE) "Waiting for a clear picture…" else null
+                        feedback ?: if (live == ReticleResult.STALE) "Hold steady or move into better light" else null
                     }
                 },
                 reloading = gun.reloading,
