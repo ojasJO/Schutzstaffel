@@ -12,18 +12,25 @@ from import_rtmdet import ASSETS, GRAPH, MANIFEST, NOTICES, WEIGHTS, validate
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MEDIA = (".glb", ".ogg", ".wav")
+MEDIA = (".glb", ".ogg", ".wav", ".jpg", ".webp", ".bin")
 
 
 def known_media():
-    """Checksums of the repository's models and sounds. Each one must be named in the notices."""
+    """Checksums of the repository's models, pictures and sounds. The notices must name each borrowed one."""
     notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
     known = {}
+    assets = ROOT / "presentation/src/main/assets"
     for path in (ROOT / "presentation/src/main").rglob("*"):
         if path.suffix in MEDIA:
-            if f"`{path.name}`" not in notices and f"`{path.stem}`" not in notices:
+            entries = [path.name, path.stem]
+            if path.suffix in (".jpg", ".webp"):
+                # The notices list painted skins and small pictures of the models by folder.
+                entries.append(f"assets/{path.relative_to(assets).parts[0]}/")
+            if not any(f"`{entry}`" in notices for entry in entries):
                 raise ValueError(f"{path.name} has no entry in THIRD_PARTY_NOTICES.md")
             known[hashlib.sha256(path.read_bytes()).hexdigest()] = path.name
+    for path in (*(ROOT / "app/src/main/res/drawable-nodpi").iterdir(), ASSETS / WEIGHTS):
+        known[hashlib.sha256(path.read_bytes()).hexdigest()] = path.name
     return known
 
 
@@ -55,8 +62,9 @@ def audit(apk, aapt):
         # Release builds may shorten resource names, so compare contents.
         media = known_media()
         for name in names:
-            if name.lower().endswith(MEDIA) and hashlib.sha256(archive.read(name)).hexdigest() not in media:
-                raise ValueError(f"{name} is not one of the repository's models or sounds")
+            if name.startswith(("assets/", "res/")) and name.lower().endswith(MEDIA) and \
+                    hashlib.sha256(archive.read(name)).hexdigest() not in media:
+                raise ValueError(f"{name} is not one of the repository's models, pictures or sounds")
 
         dex_count = 0
         for name in names:
@@ -71,7 +79,7 @@ def audit(apk, aapt):
             for marker in (b"VisionBenchmark", b"YuvPackingBenchmark", b"PersonModelBenchmark", b"FakeVision", b"FakeDetector", b"DebugTarget", b"selectDebugTarget",
                            b"TrustAllCerts", b"InsecureTrustManager", b"FirebaseModelDownloader",
                            b"org/bouncycastle/est/jcajce/JcaJceUtils",
-                           b"com/google/android/gms/tflite"):
+                           b"com/google/android/gms/tflite", b"org/tensorflow/lite", b"com/google/ai/edge/litert"):
                 if marker in data:
                     raise ValueError(f"Review {marker.decode()} in {name}")
         if not dex_count:

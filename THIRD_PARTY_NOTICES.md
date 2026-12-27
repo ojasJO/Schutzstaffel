@@ -1,27 +1,38 @@
-# Third-party game assets
+# Third-party assets
 
-This file covers the borrowed gun models, range assets, and sounds. The camera model's notices are in [the model assets](vision/src/main/assets/models), and [DELIVERY.md](DELIVERY.md#dependency-notices) lists the libraries.
+This file covers the borrowed gun models, light, range, sounds and font. The person model's licences ship beside it in [the model assets](vision/src/main/assets/models), and [DELIVERY.md](DELIVERY.md#dependency-notices) lists the libraries.
 
-Every asset below is under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), which allows changes, redistribution and commercial use and does not require credit. The authors are credited anyway. Each licence was checked on the linked source page on 25 December 2026.
-
-[`presentation/tools/import_guns.py`](presentation/tools/import_guns.py) rebuilds all of these files from the pinned sources.
+Most assets are under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), which does not require credit. Five gun models are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which requires credit and a note of the changes, also in copies of the app. The Settings screen shows a short version of this list. Keep both up to date. The licences of the guns and the light were checked on the linked pages on 27 December 2026, and those of the range and the sounds on 25 December 2026.
 
 ## Gun models
 
-**[Low Poly Animated Guns](https://opengameart.org/content/low-poly-animated-guns) by Quaternius.** The author's site lists the same pack as the [Animated Guns Pack](https://quaternius.com/packs/animatedguns.html). SHA-256 of `FPS Pack.zip`: `1af9e37e9852dea6bb5e1db8b93a057e067e740083a5ba48e6bb13fc8d19ccaf`.
+The models were already split into moving parts by [zees-games/fc-weapons](https://github.com/zees-games/fc-weapons), used at commit `7a65054dcaecba700ac37989854effae0521d5b0`.
 
-| File in `presentation/src/main/assets/guns` | Source model |
-|---|---|
-| `smg.glb` | P90 |
-| `pistol.glb` | Pistol |
-| `revolver.glb` | Revolver |
-| `rifle.glb` | Rifle |
-| `shotgun.glb` | Shotgun |
-| `sniper.glb` | SniperRifle |
+| File in `presentation/src/main/assets/guns` | Original model | Author | Licence |
+|---|---|---|---|
+| `rifle.glb` | [High-poly AK-47](https://opengameart.org/content/high-poly-ak-47) | Lamoot | CC0 1.0 |
+| `carbine.glb` | [Classic M4](https://sketchfab.com/3d-models/classic-m4-31a6d8c46eae4750bcf3458dee2d4b45) | SpatialNeglect | CC BY 4.0 |
+| `smg.glb` | [MP5 Submachine Gun](https://sketchfab.com/3d-models/mp5-submachine-gun-a73b61932a0e4eecb5db5c63c158aa24) | Rotuma | CC BY 4.0 |
+| `pistol.glb` | [Service Pistol](https://polyhaven.com/a/service_pistol) | Mateusz Sadek, Poly Haven | CC0 1.0 |
+| `revolver.glb` | [Monster Hunter's .666 Cal Revolver](https://sketchfab.com/3d-models/monster-hunters-666-cal-revolver-7c374cf2cf0a434eb6428bef6a6b495b) | SpatialNeglect (Mateusz Woliński) | CC BY 4.0 |
+| `shotgun.glb` | [Remington 870 Police Magnum 12 Gauge Shotgun](https://sketchfab.com/3d-models/remington-870-police-magnum-12-gauge-shotgun-eea11de7e9d24b6683962b8388c319eb) | 8sianDude | CC BY 4.0 |
+| `sniper.glb` | [FN SPR A3G](https://sketchfab.com/3d-models/fn-spr-a3g-9931c4b26dab4a878cdff7989731d25b) | 8sianDude | CC BY 4.0 |
 
-Changes: converted from FBX to GLB with [FBX2glTF 0.13.1](https://github.com/godotengine/FBX2glTF/releases/tag/v0.13.1), split into rigid parts, scaled and positioned for the game camera, and recoloured to match the author's preview picture. The author's fire and reload movements were retimed to the game's 200 ms shot interval and 2 second reload. The movement of the whole gun during a reload, the rifle clip's approach and the loose shotgun shells were added.
+Changes by fc-weapons: scaled the models, cut magazines, bolts and pumps into parts of their own, added iron sights, repainted the carbine black and the shotgun's stock as walnut, and added wear to the textures.
 
-`projector.glb` is this project's own work, made by `presentation/tools/generate_projector.py`.
+Changes by this project: smaller textures combined into one sheet per gun, darker metal on two guns, makers' names removed from the shotgun and the sniper rifle, and new fire and reload movements, shells, rounds and mounting points. [`presentation/tools/import_guns.py`](presentation/tools/import_guns.py) rebuilds the files from the pinned sources.
+
+The sights and muzzle devices are fc-weapons' own work under CC0 1.0: `suppressor.glb`, `compensator.glb`, `red_dot.glb`, `holo.glb` and `prism_3x.glb` in `presentation/src/main/assets/attachments`. Their textures were made smaller and darker.
+
+This project's own work:
+
+- `projector.glb`, made by `presentation/tools/generate_projector.py`.
+- The patterns in `assets/skins/`, made by `presentation/tools/make_skins.py`. The painted sheets in its gun folders also contain the textures of the gun, so the gun's credit applies to them.
+- The small pictures `*.webp` in `assets/guns/` and `assets/attachments/`, which show the models above.
+
+## Light
+
+`studio.bin` in `presentation/src/main/assets/light` holds the reflections of [Studio Small 09](https://polyhaven.com/a/studio_small_09) by Sergej Majboroda, Poly Haven, CC0 1.0. `presentation/tools/make_light.py` converts it.
 
 ## Virtual range
 
@@ -36,7 +47,7 @@ The Training Bay uses selected walls, floor and roof tiles, and columns from Qua
 
 ## Gun sounds
 
-The recordings were already trimmed into short cues by [zees-games/fc-weapons](https://github.com/zees-games/fc-weapons), used at commit `7a65054dcaecba700ac37989854effae0521d5b0`. Its [credits](https://github.com/zees-games/fc-weapons/blob/7a65054dcaecba700ac37989854effae0521d5b0/CREDITS.md) name the original recordings. Only cues that it lists as CC0 were taken.
+The recordings were already trimmed into short cues by [zees-games/fc-weapons](https://github.com/zees-games/fc-weapons), at the commit named above. Its [credits](https://github.com/zees-games/fc-weapons/blob/7a65054dcaecba700ac37989854effae0521d5b0/CREDITS.md) name the original recordings. Only cues that it lists as CC0 were taken.
 
 | Files in `presentation/src/main/res/raw` | Original recording | Author |
 |---|---|---|
@@ -49,6 +60,10 @@ The recordings were already trimmed into short cues by [zees-games/fc-weapons](h
 | `shell_one`, `shell_two`, `shell_three` | [SPAS 12 loaded with 3 shells](https://freesound.org/s/882671/) | serøutōnin--deprivəd |
 | `draw_pistol`, `draw_rifle` | [Gun draw from a holster](https://freesound.org/s/239959/) | huddwink |
 
-Changes: each `fire_` file mixes three fc-weapons layers of the same shot into one and shortens it to 0.55 seconds. The other files are unchanged copies of the fc-weapons cues.
+Changes: each `fire_` file mixes three fc-weapons layers of the same shot into one and shortens it to 0.55 seconds. `fire_silenced` keeps the low part of `fire_pistol` and adds the slide from `slide_forward`. The other files are unchanged copies of the fc-weapons cues.
 
 `confirm.wav`, `impact.wav`, `pulse.wav` and `slide.wav` are this project's own work.
+
+## Font
+
+`dm_sans.ttf` is [DM Sans](https://github.com/googlefonts/dm-fonts), copyright 2014 The DM Sans Project Authors, under the [SIL Open Font License 1.1](https://openfontlicense.org).
