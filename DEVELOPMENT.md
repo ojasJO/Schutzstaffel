@@ -1,5 +1,18 @@
 # Development log
 
+## Grenades and protocol version 2
+
+[PRD.md](PRD.md) describes the rules. `GrenadeSpec` holds the numbers and `GameReducer` times the fuse. `ThrowGrenade` starts it. When it ends, the thrower's phone picks the camera frame closest to the blast (`ObservationRing.matchBlast`), counts how much of the opponent shows inside the blast ring (`assessBlast`), and sends one `GrenadeReport`. The window is wider than for a round, because a phone that skips one frame should not waste the only grenade of a life. `GrenadeWatch` shows each blast once on every phone.
+
+Versions 0.0.1 and 0.0.2 both used protocol version 1, although their rules differ. Grenades raise the major version to 2, so older apps cannot join newer ones. The app names the phone that needs the update. `WireStateTest.changedRulesNeedANewProtocolVersion` fails when a number in `WeaponSpec` or `GrenadeSpec` changes. Raise `ProtocolVersion.MAJOR` then, and update the test and the fixtures in `protocol/src/test/resources/wire`.
+
+Checked on an Android 15 emulator against a scripted opponent. A frag took 60 health from an opponent who stayed in view, and none from one who disappeared after the throw. The scripted opponent's frag, flash and smoke worked on the phone, and a host with protocol version 1 produced the update message. Two real phones, the sounds and the vibration still need a check.
+
+```powershell
+.\gradlew.bat -PserverOnly=true test
+.\gradlew.bat :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :camera:testDebugUnitTest :vision:testDebugUnitTest :presentation:testDebugUnitTest :lan:testDebugUnitTest :app:assembleRelease
+```
+
 ## Range controls and combat feedback
 
 The shotgun inserts one shell every 520 ms in practice and the shared room authority. An accepted shot interrupts a reload when a shell is loaded. The HUD keeps the ammunition count visible during reloads. The Range starts with a stationary target and offers a moving-target toggle and session reset. Shotgun and sniper firing cue sequences use the existing pump and bolt samples. The SMG recovers between shots with a shorter firing animation. Camera practice and multiplayer use the same HUD and provide a short tracking-recovery hint. Duel rematches can reuse a saved scan after player confirmation. Group calibration rules still apply.
