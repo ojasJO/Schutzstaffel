@@ -233,8 +233,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
 
     private fun receiveOnMain(handle: Long, message: ServerEnvelope) = main(handle) {
         if (!ProtocolVersion.accepts(message.major)) {
-            status = "The host uses an incompatible version."
-            disconnectHost(status)
+            refuse(versionMessage(message.major))
             return@main
         }
         when (message.bodyCase) {
@@ -576,6 +575,16 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         executor.execute { old?.close(); host?.close() }
     }
 
+    /** Leaves a host that this phone cannot play with. Its late messages must not replace the reason on the screen. */
+    private fun refuse(reason: String) {
+        disconnectHost(reason)
+        generation++
+        welcome = null
+        connecting = false
+        disconnected = false
+        reconnectDeadline = 0
+    }
+
     private fun rejectionMessage(reason: RejectionReason): String = when (reason) {
         RejectionReason.REJECTION_REASON_ADMISSION_DENIED -> "The invitation was denied or has expired."
         RejectionReason.REJECTION_REASON_ROOM_NOT_FOUND -> "Room not found."
@@ -620,3 +629,8 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         executor.shutdown()
     }
 }
+
+/** Both phones must follow the same rules, so an older app has to be updated first. */
+internal fun versionMessage(hostMajor: Int): String =
+    if (hostMajor < ProtocolVersion.MAJOR) "The host has an older version of ALT REALITY. Update the app on that phone, then join again."
+    else "This phone has an older version of ALT REALITY. Update the app, then join again."
