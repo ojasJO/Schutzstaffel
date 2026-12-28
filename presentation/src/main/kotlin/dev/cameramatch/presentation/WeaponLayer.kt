@@ -45,6 +45,7 @@ fun WeaponLayer(
     reloadDurationMs: Long = RELOAD_MS,
     strongHaptics: Boolean = false,
     rendering: Boolean = true,
+    homeShowcase: Boolean = false,
 ) {
     val gun = loadout.gun
     val context = LocalContext.current
@@ -119,6 +120,7 @@ fun WeaponLayer(
             projector.reloadDurationMs = reloadDurationMs
             projector.aiming = aiming && alive
             projector.turn = showcase?.invoke() ?: 0f
+            projector.homeShowcase = homeShowcase
             projector.range = range
             if (projector.shot != shot) {
                 if (projector.shot != null) projector.fired = SystemClock.elapsedRealtime()

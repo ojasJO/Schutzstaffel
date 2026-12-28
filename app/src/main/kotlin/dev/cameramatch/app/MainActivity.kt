@@ -158,10 +158,14 @@ private fun GameShell(
 ) {
     val settings = gameSettings(activity)
     var route by rememberSaveable { mutableStateOf(Route.Home) }
+    var roomMusic by rememberSaveable { mutableStateOf<MusicCue?>(MusicCue.LOBBY) }
+    var settingsMusic by rememberSaveable { mutableStateOf<MusicCue?>(MusicCue.HOME) }
     val view = LocalView.current
     val navigate: (Route) -> Unit = { destination ->
         if (destination != route) {
             if (settings.haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            if (destination == Route.Local) roomMusic = MusicCue.LOBBY
+            if (destination == Route.Settings) settingsMusic = MusicCue.HOME
             route = destination
         }
     }
@@ -170,6 +174,12 @@ private fun GameShell(
     BackHandler(enabled = route != Route.Home) { if (route == Route.CameraCheck) goRange() else goHome() }
 
     val stageVisible = route == Route.Home || route == Route.Loadout
+    MenuSoundtrack(activity, when (route) {
+        Route.Home, Route.Loadout, Route.Guide -> MusicCue.HOME
+        Route.Settings -> settingsMusic
+        Route.Local -> roomMusic
+        else -> null
+    }, settings.musicVolume)
     Box(Modifier.fillMaxSize()) {
         // The stage owns its TextureView for the lifetime of the shell.
         MenuStage(
@@ -201,6 +211,7 @@ private fun GameShell(
                 requestCamera = requestCamera,
                 openSettings = openSettings,
                 goHome = goHome,
+                onMusic = { roomMusic = it },
                 onOpenMock = if (BuildConfig.DEBUG) ({ route = Route.MockMatch }) else null,
             )
             return@Box
@@ -222,16 +233,11 @@ private fun GameShell(
             contentKey = { if (it == Route.Loadout) Route.Home else it },
         ) { active ->
             if (active != Route.Home && active != Route.Loadout) MenuBackdrop {
-                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                if (active == Route.Settings) {
+                    SettingsScreen(activity, settings.reducedMotion, goHome, onMusic = { settingsMusic = it })
+                } else Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                     when (active) {
                         Route.Guide -> HowToPlayScreen(onBack = goHome)
-                        Route.Settings -> SubScreenFrame(
-                            title = stringResource(R.string.settings),
-                            centered = true,
-                            onBack = goHome,
-                        ) {
-                            GameSettingsPanel(activity)
-                        }
                         Route.CameraCheck -> SubScreenFrame(
                             title = stringResource(R.string.camera_check),
                             subtitle = "Test aiming and camera readiness before joining a match.",

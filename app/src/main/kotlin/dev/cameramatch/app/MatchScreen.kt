@@ -87,6 +87,7 @@ internal fun MatchScreen(
     requestCamera: () -> Unit,
     openSettings: () -> Unit,
     goHome: () -> Unit,
+    onMusic: (MusicCue?) -> Unit = {},
     onOpenMock: (() -> Unit)? = null,
 ) {
     val client = remember(activity) { MatchController(activity.applicationContext) }
@@ -105,6 +106,13 @@ internal fun MatchScreen(
     val state = client.snapshot
     val own = client.player
     val phase = state?.phase
+    LaunchedEffect(phase) {
+        onMusic(when (phase) {
+            null, RoomPhase.ROOM_PHASE_LOBBY, RoomPhase.ROOM_PHASE_CALIBRATION -> MusicCue.LOBBY
+            RoomPhase.ROOM_PHASE_COUNTDOWN -> MusicCue.LOADING
+            else -> null
+        })
+    }
     val round = phase == RoomPhase.ROOM_PHASE_ACTIVE || phase == RoomPhase.ROOM_PHASE_COUNTDOWN
     val showCamera = foreground && permission == CameraPermission.Granted && phase in CameraPhases
     val loadout = settings.loadout

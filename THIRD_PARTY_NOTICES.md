@@ -2,7 +2,7 @@
 
 This file covers the borrowed gun models, light, range, sounds and font. The person model's licences ship beside it in [the model assets](vision/src/main/assets/models), and [DELIVERY.md](DELIVERY.md#dependency-notices) lists the libraries.
 
-Most assets are under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), which does not require credit. Five gun models are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which requires credit and a note of the changes, also in copies of the app. The Settings screen shows a short version of this list. Keep both up to date. The licences of the guns and the light were checked on the linked pages on 27 December 2026, and those of the range and the sounds on 25 December 2026.
+Most assets are under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), which does not require credit. Five gun models are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which requires credit and a note of the changes, also in copies of the app. The Credits tab in Settings lists these assets and links to the sources. Keep both up to date. The licences of the guns and the light were checked on the linked pages on 27 December 2026, and those of the range and the sounds on 25 December 2026.
 
 ## Gun models
 
@@ -73,6 +73,19 @@ The suppressed cues use the following CC0 Freesound clips, converted from the pu
 | `fire_suppressed_sniper.ogg` | [Sniper Shot Muffled by qubodup](https://freesound.org/people/qubodup/sounds/815477/) |
 
 `confirm.wav` and `impact.wav` are this project's own work.
+
+## Soundtrack
+
+Music by [Scott Buckley](https://www.scottbuckley.com.au/library/), released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The game uses excerpts converted to stereo Ogg Vorbis with FFmpeg.
+
+| Packaged file | Original track | Edits |
+|---|---|---|
+| `music_home.ogg` | Machina | Excerpt with an overlap at the loop seam |
+| `music_lobby.ogg` | Decoherence | Excerpt with a loop overlap and level adjustment |
+| `music_loading.ogg` | Nightfall | Short excerpt with entry and exit fades |
+| `music_credits.ogg` | Petrichor | Excerpt with a loop overlap and level adjustment |
+
+`presentation/tools/import_soundtrack.py` rebuilds the cues from the supplied originals in the ignored `presentation/tools/music-source/` directory.
 
 ## Font
 
