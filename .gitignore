@@ -16,6 +16,7 @@
 /dist/
 /ss/
 /apk/
+/presentation/tools/music-source/
 /plan.txt
 *.p12
 /hs_err_pid*.log

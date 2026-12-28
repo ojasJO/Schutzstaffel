@@ -20,10 +20,10 @@ def known_media():
     notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
     known = {}
     assets = ROOT / "presentation/src/main/assets"
-    for path in (ROOT / "presentation/src/main").rglob("*"):
+    for path in (*(ROOT / "presentation/src/main").rglob("*"), *(ROOT / "app/src/main/res/raw").glob("*")):
         if path.suffix in MEDIA:
             entries = [path.name, path.stem]
-            if path.suffix in (".jpg", ".webp"):
+            if path.suffix in (".jpg", ".webp") and path.is_relative_to(assets):
                 # The notices list painted skins and small pictures of the models by folder.
                 entries.append(f"assets/{path.relative_to(assets).parts[0]}/")
             if not any(f"`{entry}`" in notices for entry in entries):

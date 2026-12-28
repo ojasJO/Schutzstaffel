@@ -2,7 +2,15 @@ package dev.cameramatch.app
 
 import android.content.Context
 import android.os.PowerManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -10,9 +18,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -26,15 +36,22 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -57,6 +74,7 @@ private val motionKey = booleanPreferencesKey("reduced_motion")
 private val strongerHapticKey = booleanPreferencesKey("strong_haptics")
 private val hapticKey = booleanPreferencesKey("haptic")
 private val volumeKey = floatPreferencesKey("volume")
+private val musicVolumeKey = floatPreferencesKey("music_volume")
 private val hudLayoutKey = stringPreferencesKey("hud_layout")
 private val gunKey = stringPreferencesKey("gun")
 private val loadoutKeys = Gun.entries.associateWith { stringPreferencesKey("loadout_${it.name}") }
@@ -74,6 +92,7 @@ internal data class GameSettings(
     val hudLayout: HudLayout = HudLayout(),
     val strongHaptics: Boolean = false,
     val loaded: Boolean = false,
+    val musicVolume: Float = 0.30f,
 ) {
     val loadout get() = loadouts.getValue(gun)
 }
@@ -100,6 +119,7 @@ internal fun gameSettings(context: Context): GameSettings {
                 hudLayout = HudLayout.decode(saved[hudLayoutKey]),
                 strongHaptics = saved[strongerHapticKey] ?: false,
                 loaded = true,
+                musicVolume = (saved[musicVolumeKey] ?: 0.30f).coerceIn(0f, 1f),
             )
         }.catch { if (it is IOException) emit(latest.takeIf { it.loaded } ?: GameSettings(loaded = true)) else throw it }.onEach { latest = it }
     }
@@ -107,7 +127,94 @@ internal fun gameSettings(context: Context): GameSettings {
 }
 
 @Composable
-internal fun GameSettingsPanel(context: Context) {
+internal fun SettingsScreen(
+    context: Context,
+    reducedMotion: Boolean,
+    onBack: () -> Unit,
+    onMusic: (MusicCue?) -> Unit,
+) {
+    var finale by rememberSaveable { mutableStateOf(false) }
+    var rollVersion by rememberSaveable { mutableIntStateOf(0) }
+    val dismissFinale = {
+        rollVersion++
+        finale = false
+    }
+    BackHandler(finale, onBack = dismissFinale)
+    val fadeMs = if (reducedMotion) 0 else 650
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.fillMaxSize().safeDrawingPadding()
+                .semantics { if (finale) hideFromAccessibility() },
+        ) {
+            SubScreenFrame(
+                title = stringResource(R.string.settings),
+                centered = true,
+                onBack = onBack,
+            ) {
+                GameSettingsPanel(context, rollVersion, onMusic) { finale = true }
+            }
+        }
+        AnimatedVisibility(finale, enter = fadeIn(tween(fadeMs)), exit = fadeOut(tween(fadeMs))) {
+            CreditsFinale(dismissFinale)
+        }
+    }
+}
+
+@Composable
+private fun GameSettingsPanel(
+    context: Context,
+    rollVersion: Int,
+    onMusic: (MusicCue?) -> Unit,
+    onCreditsFinished: () -> Unit,
+) {
+    var showCredits by rememberSaveable { mutableStateOf(false) }
+    var creditsMusic by rememberSaveable { mutableStateOf(true) }
+    val settingsScroll = rememberScrollState()
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.align(Alignment.CenterHorizontally).selectableGroup()) {
+            SettingsTab(stringResource(R.string.settings_gameplay), !showCredits) { showCredits = false }
+            SettingsTab(stringResource(R.string.credits_title), showCredits) { showCredits = true }
+        }
+        if (showCredits) {
+            key(rollVersion) {
+                CreditsSequence(
+                    context, Modifier.weight(1f), onCreditsFinished, onMusic,
+                    music = creditsMusic, onToggleMusic = { creditsMusic = !creditsMusic },
+                )
+            }
+        } else {
+            SideEffect { onMusic(MusicCue.HOME) }
+            GameplaySettings(context, Modifier.weight(1f).verticalScroll(settingsScroll))
+        }
+    }
+}
+
+@Composable
+private fun SettingsTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.heightIn(min = 48.dp)
+            .selectable(selected, interactionSource = null, indication = null, role = Role.Tab, onClick = onClick)
+            .drawBehind {
+                if (selected) {
+                    val stroke = 2.dp.toPx()
+                    val y = size.height - stroke / 2
+                    drawLine(AltPalette.ChampagneGold, Offset(0f, y), Offset(size.width, y), stroke)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
+            color = if (selected) AltPalette.ChampagneGold else AltPalette.SoftInkMuted,
+            style = MaterialTheme.typography.titleSmall,
+        )
+    }
+}
+
+@Composable
+private fun GameplaySettings(context: Context, modifier: Modifier) {
     val settings = gameSettings(context)
     val scope = rememberCoroutineScope()
     var editHud by remember { mutableStateOf(false) }
@@ -119,8 +226,9 @@ internal fun GameSettingsPanel(context: Context) {
     var dragging by remember { mutableStateOf(false) }
     var volume by remember(settings.volume) { mutableFloatStateOf(settings.volume) }
     val displayVolume = if (dragging) volume else settings.volume
+    var musicVolume by remember(settings.musicVolume) { mutableFloatStateOf(settings.musicVolume) }
 
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -243,13 +351,33 @@ internal fun GameSettingsPanel(context: Context) {
                 }
             }
         }
-        Text(
-            stringResource(R.string.credits_title),
-            modifier = Modifier.padding(top = 10.dp),
-            style = MaterialTheme.typography.titleMedium,
-            color = AltPalette.WarmOffWhite,
-        )
-        Text(stringResource(R.string.credits), style = MaterialTheme.typography.bodySmall, color = AltPalette.SoftInkMuted)
+        Surface(
+            modifier = Modifier.fillMaxWidth().height(88.dp),
+            shape = TacticalActionShape,
+            color = AltPalette.WarmCard,
+            border = BorderStroke(1.dp, AltPalette.WarmBorder),
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Music volume", style = MaterialTheme.typography.titleMedium, color = AltPalette.WarmOffWhite)
+                    Text("${(musicVolume * 100).toInt()}%", style = MaterialTheme.typography.labelLarge,
+                        color = AltPalette.SoftInkMuted)
+                }
+                Slider(
+                    value = musicVolume,
+                    onValueChange = { musicVolume = it },
+                    onValueChangeFinished = {
+                        val result = musicVolume
+                        scope.launch { context.gameSettings.edit { it[musicVolumeKey] = result } }
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = AltPalette.ChampagneGold, activeTrackColor = AltPalette.ChampagneGold,
+                        inactiveTrackColor = AltPalette.WarmBorder,
+                    ),
+                )
+            }
+        }
+
     }
 }
 
