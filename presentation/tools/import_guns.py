@@ -111,8 +111,7 @@ CUES = {
     'bolt_lift': 'handling/bolt/cue_bolt_lift_0', 'bolt_back': 'handling/bolt/cue_bolt_back_0',
     'bolt_forward': 'handling/bolt/cue_bolt_fwd_0', 'bolt_down': 'handling/bolt/cue_bolt_down_0',
     'pump_back': 'handling/pump/cue_pump_back_0', 'pump_forward': 'handling/pump/cue_pump_fwd_0',
-    'shell_one': 'shotgun/cue_shell_load_0', 'shell_two': 'shotgun/cue_shell_load_1',
-    'shell_three': 'shotgun/cue_shell_load_2',
+    'shell_one': 'shotgun/cue_shell_load_0',
     'draw_pistol': 'pistol/cue_draw_0', 'draw_rifle': 'rifle/cue_draw_0',
 }
 

@@ -129,7 +129,7 @@ The client keeps the existing CameraX viewport, YOLACT model, observation ring, 
 
 Seven guns are checked in under `presentation/src/main/assets/guns`. `presentation/tools/import_guns.py` rebuilds them and lists the files it needs, `make_skins.py` then paints their finishes, and `make_light.py` makes the light they reflect. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) gives the sources and licences.
 
-To add a gun, give it the clips Idle, Fire (at most 180 ms) and Reload (2 seconds), add it to `Gun.kt` with its sound times, give it stats in `WeaponSpec` and a wire type, and list its files in the notices. `GunTest` checks the clips, and the release audit checks the notices. The earlier Blender experiment in `generate_assets.py` produces separate assets.
+To add a gun, give it the clips Idle, Fire (at most 180 ms) and Reload (2 seconds), add it to `Gun.kt` with its sound times, give it stats in `WeaponSpec` and a wire type, and list its files in the notices. `GunTest` checks the clips, and the release audit checks the notices.
 
 Open **Change gun** from the home screen to set up each gun, and **Practice range** to try it without a camera. On Android 15 and 16, switch to **Camera practice** there and try a practice shot. Check that the preview remains visible behind the model and the reticle stays fixed. Repeat with mirrored controls, reduced motion, muted audio and after backgrounding. In a real duel, verify that held fire stops on focus loss, the reload animation follows the authoritative deadline, and reconnecting does not replay old effects. Physical-device verification is still required.
 
