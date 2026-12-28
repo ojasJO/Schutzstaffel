@@ -180,6 +180,7 @@ internal fun MenuStage(
                 reloadDurationMs = settings.gun.spec.reloadMs,
                 showcase = { turn.value },
                 rendering = visible,
+                homeShowcase = !loadoutOpen,
             )
             if (!visible) return@BoxWithConstraints
             val shift = if (still) 0 else 1

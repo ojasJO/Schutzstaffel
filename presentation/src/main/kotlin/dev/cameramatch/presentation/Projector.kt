@@ -47,6 +47,7 @@ internal class Projector(context: Context, private val showcase: Boolean, privat
     var aiming = false
     /** Degrees the player has turned the gun in the showcase. */
     var turn = 0f
+    var homeShowcase = false
     var shot: Long? = null
     var fired = -1000L
     var reloadEnd = 0L
@@ -55,8 +56,6 @@ internal class Projector(context: Context, private val showcase: Boolean, privat
     private var aim = 0f
     private var raised = -1000L
     private var render: Overlay? = null
-    private var bufferWidth = 0
-    private var bufferHeight = 0
     private var lastFrame = 0L
     private var lastState: Any? = null
     private var slowFrames = 0
@@ -76,7 +75,6 @@ internal class Projector(context: Context, private val showcase: Boolean, privat
     }
 
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, w: Int, h: Int) {
-        configureBuffer(texture, w, h)
         val surface = Surface(texture)
         val overlay = try {
             Overlay(context, surface, showcase, training, ::raise)
@@ -85,23 +83,26 @@ internal class Projector(context: Context, private val showcase: Boolean, privat
             throw t
         }
         render = overlay
-        overlay.resize(bufferWidth, bufferHeight)
+        resize(overlay, texture, w, h)
         overlay.show(loadout)
         if (active) clock.postFrameCallback(this)
     }
 
-    private fun configureBuffer(texture: SurfaceTexture, w: Int, h: Int) {
-        // The transparent weapon occupies only part of the view. Keep the HUD and
-        // preview at their own resolutions on high-density screens.
-        bufferWidth = w.coerceIn(1, if (showcase) 1600 else 1280)
-        bufferHeight = (h * bufferWidth / w.coerceAtLeast(1)).coerceAtLeast(1)
-        texture.setDefaultBufferSize(bufferWidth, bufferHeight)
+    override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {
+        render?.let { resize(it, t, w, h) }
+        lastFrame = 0
     }
 
-    override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {
-        configureBuffer(t, w, h)
-        render?.resize(bufferWidth, bufferHeight)
-        lastFrame = 0
+    private fun resize(overlay: Overlay, texture: SurfaceTexture, width: Int, height: Int) {
+        if (showcase) {
+            // The menu composites the texture over a reticle in view coordinates.
+            overlay.resize(width, height)
+        } else {
+            val bufferWidth = width.coerceIn(1, 1280)
+            val bufferHeight = (height * bufferWidth / width.coerceAtLeast(1)).coerceAtLeast(1)
+            texture.setDefaultBufferSize(bufferWidth, bufferHeight)
+            overlay.resize(bufferWidth, bufferHeight)
+        }
     }
 
     override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
@@ -128,14 +129,14 @@ internal class Projector(context: Context, private val showcase: Boolean, privat
             else -> (aim - elapsed / AIM_MS).coerceAtLeast(goal)
         }
         val action = moving || now - fired in 0..(loadout.gun.cycleMs + 20) || now - raised in 0..RAISE_MS + 20 || reloadEnd > now
-        val state = listOf(fired, left, motion, reloadEnd > 0, aiming, turn, loadout, range)
+        val state = listOf(fired, left, motion, reloadEnd > 0, aiming, turn, homeShowcase, loadout, range)
         slowFrames = (slowFrames + if (time - previousTick > 24_000_000L) 1 else -1).coerceIn(0, 8)
         if (slowFrames >= 6) slowUntil = time + 3_000_000_000L
         previousTick = time
         // Standing still needs half the frames, which leaves more of the phone for the camera.
         val interval = if ((action || showcase || training) && time >= slowUntil) 0L else 31_000_000L
         if (moving || state != lastState || lastFrame == 0L || (motion && time - lastFrame >= interval)) {
-            val hold = Hold(motion, left, fired, reloadEnd, reloadDurationMs, raised, aim, turn, range)
+            val hold = Hold(motion, left, fired, reloadEnd, reloadDurationMs, raised, aim, turn, homeShowcase, range)
             if (overlay.frame(time, now, hold)) {
                 lastFrame = time
                 lastState = state
@@ -155,7 +156,7 @@ internal const val HAND_FOV = 57.0
 /** What the player is doing with the gun in one frame. */
 private class Hold(
     val motion: Boolean, val left: Boolean, val fired: Long, val reloadEnd: Long, val reloadMs: Long, val raised: Long,
-    val aim: Float, val turn: Float, val range: RangeScene?,
+    val aim: Float, val turn: Float, val homeShowcase: Boolean, val range: RangeScene?,
 )
 
 private class Overlay(
@@ -202,8 +203,11 @@ private class Overlay(
     }
 
     fun resize(w: Int, h: Int) {
-        aspect = w.toFloat() / h
-        view.viewport = Viewport(0, 0, w, h)
+        // The viewport and swap chain must use the same pixel bounds.
+        val width = w.coerceAtLeast(1)
+        val height = h.coerceAtLeast(1)
+        aspect = width.toFloat() / height
+        view.viewport = Viewport(0, 0, width, height)
         camera.setProjection(if (showcase) SHOW_FOV else HAND_FOV, aspect.toDouble(), 0.02, 10.0, Camera.Fov.VERTICAL)
         room?.resize(w, h)
     }
@@ -260,7 +264,11 @@ private class Overlay(
         }
         val low = if (hold.motion) (1f - (now - hold.raised) / RAISE_MS.toFloat()).coerceIn(0f, 1f) else 0f
         if (showcase) {
-            val drift = if (hold.motion) 7f * sin(now % 9_000 / 9_000.0 * 2 * Math.PI).toFloat() else 0f
+            val drift = if (hold.motion) {
+                val sweep = if (hold.homeShowcase) 24f else 7f
+                val period = if (hold.homeShowcase) 16_000 else 9_000
+                sweep * sin(now % period / period.toDouble() * 2 * Math.PI).toFloat()
+            } else 0f
             val half = tan(Math.toRadians(SHOW_FOV / 2)).toFloat()
             // Every gun leaves room for a silencer, so fitting one does not move the picture.
             val distance = max((gun.halfLength + SILENCER) * 1.03f / (half * aspect), gun.halfHeight * 1.25f / half) + 0.05f
