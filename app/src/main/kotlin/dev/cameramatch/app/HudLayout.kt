@@ -28,6 +28,7 @@ internal enum class HudPart(val label: String, val x: Float, val y: Float, val m
     FIRE("Fire", 1f, 1f, true),
     // Opposite Fire, so that one thumb aims while the other fires.
     AIM("Aim", 0f, 0.7f, true),
+    GRENADE("Grenade", 1f, 0.5f, true),
 }
 
 internal data class HudPlacement(val x: Float, val y: Float, val scale: Float = 1f, val opacity: Float = 1f) {

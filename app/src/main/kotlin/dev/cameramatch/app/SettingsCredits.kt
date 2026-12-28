@@ -64,6 +64,7 @@ private val creditSections = listOf(
         Credit("Remington 870 Police Magnum 12 Gauge Shotgun", "8sianDude / CC BY 4.0", "https://sketchfab.com/3d-models/remington-870-police-magnum-12-gauge-shotgun-eea11de7e9d24b6683962b8388c319eb"),
         Credit("FN SPR A3G", "8sianDude / CC BY 4.0", "https://sketchfab.com/3d-models/fn-spr-a3g-9931c4b26dab4a878cdff7989731d25b"),
         Credit("Weapon parts, optics and muzzle devices", "zees-games / fc-weapons / CC0 1.0", "https://github.com/zees-games/fc-weapons/tree/7a65054dcaecba700ac37989854effae0521d5b0"),
+        Credit("Frag, flash and smoke grenades", "zees-games / fc-weapons / CC0 1.0. Shown as pictures.", "https://github.com/zees-games/fc-weapons/tree/7a65054dcaecba700ac37989854effae0521d5b0"),
         Credit("Ultimate Modular Sci-Fi Pack", "Quaternius / CC0 1.0", "https://quaternius.com/packs/ultimatemodularscifi.html"),
         Credit("Sci-Fi Essentials Kit", "Quaternius / CC0 1.0", "https://quaternius.itch.io/sci-fi-essentials-kit"),
         Credit("Studio Small 09", "Sergej Majboroda, Poly Haven / CC0 1.0", "https://polyhaven.com/a/studio_small_09"),
@@ -84,6 +85,9 @@ private val creditSections = listOf(
         Credit("Silenced Submachine gun", "Kodack / CC0 1.0", "https://freesound.org/people/Kodack/sounds/257364/"),
         Credit("Silenced Gunshot 2", "morganpurkis / CC0 1.0", "https://freesound.org/people/morganpurkis/sounds/380185/"),
         Credit("Sniper Shot Muffled", "qubodup / CC0 1.0", "https://freesound.org/people/qubodup/sounds/815477/"),
+        Credit("Explosions", "EZduzziteh / CC0 1.0", "https://opengameart.org/content/explosions-4"),
+        Credit("Flash bang sound", "teeeece / CC0 1.0", "https://opengameart.org/content/flash-bang-sound"),
+        Credit("Steam release sounds", "bart / CC0 1.0", "https://opengameart.org/content/steam-release-sounds"),
     ), "fc-weapons trimmed the standard and handling cues. ALT REALITY converted the suppressed cues to Ogg and trimmed the pistol and SMG clips."),
     CreditSection("Soundtrack", listOf(
         Credit("Machina · Decoherence · Nightfall · Petrichor", "Music by Scott Buckley / CC BY 4.0",

@@ -1,5 +1,6 @@
 package dev.cameramatch.app
 
+import dev.cameramatch.vision.BLAST_VIEWPORT_RADIUS
 import dev.cameramatch.vision.SHOTGUN_VIEWPORT_RADIUS
 import dev.cameramatch.vision.shotgunSpreadHits
 import android.content.Context
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import dev.cameramatch.core.GrenadeSpec
 import dev.cameramatch.core.WeaponEffect
 import dev.cameramatch.presentation.Gun
 import dev.cameramatch.presentation.RangeScene
@@ -42,6 +44,7 @@ import dev.cameramatch.vision.ReticleResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.tan
 import kotlin.math.sin
 
@@ -78,17 +81,28 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
     var feedback by remember { mutableStateOf<String?>(null) }
     var movingTarget by remember { mutableStateOf(false) }
     var targetX by remember { mutableFloatStateOf(0f) }
+    var blindUntil by remember { mutableLongStateOf(0L) }
     LaunchedEffect(movingTarget, targetHp == 0) {
         if (!movingTarget) targetX = 0f
         if (movingTarget && targetHp > 0) {
-            val start = SystemClock.elapsedRealtime()
+            var last = SystemClock.elapsedRealtime()
+            var flown = 0L
             while (true) {
                 withFrameNanos {
-                    targetX = 1.45f * sin((SystemClock.elapsedRealtime() - start) * 2.0 * Math.PI / 3600).toFloat()
+                    val frame = SystemClock.elapsedRealtime()
+                    // A blinded drone stops where it is.
+                    if (frame >= blindUntil) flown += frame - last
+                    last = frame
+                    targetX = 1.45f * sin(flown * 2.0 * Math.PI / 3600).toFloat()
                 }
             }
         }
     }
+    var grenades by remember { mutableIntStateOf(GrenadeSpec.PER_LIFE) }
+    var smokeUntil by remember { mutableLongStateOf(0L) }
+    var resets by remember { mutableIntStateOf(0) }
+    val stage = remember { GrenadeStage() }
+    val sounds = rememberGrenadeSounds(context, settings)
     var wantsAim by remember { mutableStateOf(false) }
     // Reloading lowers the gun. The player aims again when ready.
     LaunchedEffect(gun.reloading) { if (gun.reloading) wantsAim = false }
@@ -103,12 +117,49 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
             firstHitAt = 0
         }
     }
-    LaunchedEffect(shot) {
+    LaunchedEffect(shot, stage.blast) {
         if (feedback != null) {
             delay(650)
             feedback = null
         }
     }
+
+    fun damageTarget(amount: Int): Int {
+        val now = SystemClock.elapsedRealtime()
+        hitAt = now
+        if (firstHitAt == 0L) firstHitAt = now
+        val damage = minOf(targetHp, amount)
+        targetHp -= damage
+        if (targetHp == 0) lastClearMs = now - firstHitAt
+        return damage
+    }
+    LaunchedEffect(stage.thrownAt, resets) {
+        val grenade = stage.thrown ?: return@LaunchedEffect
+        delay(stage.thrownAt + GrenadeSpec.FUSE_MS - SystemClock.elapsedRealtime())
+        val now = SystemClock.elapsedRealtime()
+        val zoom = 1f + (sight.zoom - 1f) * aim.value
+        val caught = targetHp > 0 && GrenadeSpec.smokeDensity(smokeUntil, now) < 1f && blastHits(yaw, pitch, zoom, targetX)
+        when (grenade) {
+            GrenadeSpec.SMOKE -> smokeUntil = now + grenade.effectMs
+            GrenadeSpec.FLASH -> {
+                if (caught) blindUntil = now + grenade.effectMs
+                feedback = if (caught) "Drone blinded" else "Miss"
+            }
+            GrenadeSpec.FRAG -> feedback = if (caught) {
+                val damage = damageTarget(grenade.damage)
+                if (targetHp == 0) "Target down  −$damage" else "−$damage"
+            } else "Miss"
+        }
+        stage.explode(grenade, own = true)
+        delay(PRACTICE_REFILL_MS)
+        grenades = GrenadeSpec.PER_LIFE
+    }
+    var smokeClock by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(smokeUntil) {
+        do withFrameNanos { smokeClock = SystemClock.elapsedRealtime() } while (smokeClock < smokeUntil)
+    }
+    val smoke = GrenadeSpec.smokeDensity(smokeUntil, smokeClock)
+    GrenadeCues(stage, sounds, settings.haptics, incoming = false, flashed = false)
 
     AltRealityTheme {
         Box(Modifier.fillMaxSize().background(AltPalette.SoftBlack)) {
@@ -140,7 +191,7 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
             val spread = if (spec.effect == WeaponEffect.SPREAD) {
                 RangeScene.targetPlaneOffset(SHOTGUN_VIEWPORT_RADIUS, zoom)
             } else 0.0
-            val hasTarget = targetHp > 0 && aimHits(yaw, pitch, spread, targetX)
+            val hasTarget = targetHp > 0 && smoke < 1f && aimHits(yaw, pitch, spread, targetX)
             RoundHud(
                 health = 100,
                 ammo = gun.ammo,
@@ -150,7 +201,7 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 shotgunSpread = spec.effect == WeaponEffect.SPREAD,
                 eliminations = 0,
                 seconds = 0,
-                status = feedback ?: if (sessionShots == 0L && yaw == 0f && pitch == 0f) "Drag to look around" else null,
+                status = feedback ?: if (sessionShots == 0L && stage.thrownAt == 0L && yaw == 0f && pitch == 0f) "Drag to look around" else null,
                 reloading = gun.reloading,
                 reticle = if (hasTarget) ReticleResult.VISIBLE_PERSON else ReticleResult.NO_TARGET,
                 protected = false,
@@ -167,23 +218,18 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                     shot++
                     sessionShots++
                     if (!hasTarget) {
-                        feedback = "Miss"
+                        feedback = if (smoke == 1f) "Nobody can hit through the smoke" else "Miss"
                         return@fire
                     }
-                    val now = SystemClock.elapsedRealtime()
                     hit++
                     sessionHits++
-                    hitAt = now
-                    if (firstHitAt == 0L) firstHitAt = now
-                    val damage = minOf(targetHp, spec.damage)
-                    targetHp -= damage
+                    val damage = damageTarget(spec.damage)
                     feedback = when {
                         targetHp == 0 -> "Target down  −$damage"
                         spec.effect == WeaponEffect.CONCUSS -> "Concussed  −$damage"
                         spec.effect == WeaponEffect.FLINCH -> "Flinch  −$damage"
                         else -> "−$damage"
                     }
-                    if (targetHp == 0) lastClearMs = now - firstHitAt
                 },
                 onReload = gun::reload,
                 onMenu = onBack,
@@ -191,6 +237,15 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 reloadDurationMs = spec.reloadStepMs,
                 hudLayout = settings.hudLayout,
                 reloadEnabled = gun.canReload,
+                grenade = {
+                    GrenadeButton(settings.grenade, grenades, enabled = true) {
+                        if (grenades > 0) {
+                            grenades--
+                            stage.toss(settings.grenade)
+                        }
+                    }
+                },
+                overlay = { GrenadeLayer(stage, smoke, 0f, settings.mirrored, settings.reducedMotion) },
                 trainingHeader = {
                     TrainingHudHeader(settings, onBack, onCamera, cameraMode = false, choose = onGun) {
                         HudPill(padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)) {
@@ -212,6 +267,11 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                                         sessionHits = 0
                                         hitAt = -1_000L
                                         gun.reset()
+                                        stage.clear()
+                                        grenades = GrenadeSpec.PER_LIFE
+                                        smokeUntil = 0
+                                        blindUntil = 0
+                                        resets++
                                     }) { Text("Reset") }
                                 }
                                 val accuracy = if (sessionShots == 0L) "–" else "${sessionHits * 100 / sessionShots}%"
@@ -228,11 +288,25 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
     }
 }
 
-private fun aimHits(yaw: Float, pitch: Float, spread: Double, targetX: Float): Boolean {
+private const val PRACTICE_REFILL_MS = 3_000L
+
+/** Where the crosshair points beside the target, in metres at its distance. */
+private fun aimOffset(yaw: Float, pitch: Float, targetX: Float): Pair<Double, Double> {
     val horizontal = Math.toRadians(yaw.toDouble())
     val vertical = Math.toRadians(pitch.toDouble())
-    val x = RangeScene.TARGET_DISTANCE * tan(horizontal) - targetX
-    val y = RangeScene.TARGET_DISTANCE * tan(vertical) / cos(horizontal)
+    return Pair(
+        RangeScene.TARGET_DISTANCE * tan(horizontal) - targetX,
+        RangeScene.TARGET_DISTANCE * tan(vertical) / cos(horizontal),
+    )
+}
+
+private fun blastHits(yaw: Float, pitch: Float, zoom: Float, targetX: Float): Boolean {
+    val (x, y) = aimOffset(yaw, pitch, targetX)
+    return hypot(x, y) <= RangeScene.targetPlaneOffset(BLAST_VIEWPORT_RADIUS, zoom)
+}
+
+private fun aimHits(yaw: Float, pitch: Float, spread: Double, targetX: Float): Boolean {
+    val (x, y) = aimOffset(yaw, pitch, targetX)
     fun onTarget(dx: Double, dy: Double): Boolean =
         (x + dx) * (x + dx) + (y + dy) * (y + dy) <= RangeScene.TARGET_RADIUS * RangeScene.TARGET_RADIUS
     return if (spread > 0) shotgunSpreadHits(spread, ::onTarget) else onTarget(0.0, 0.0)

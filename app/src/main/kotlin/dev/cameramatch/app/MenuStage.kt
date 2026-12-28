@@ -203,6 +203,7 @@ internal fun MenuStage(
                     settings = settings,
                     busy = reloadEnd > 0,
                     onChange = { scope.launch { saveLoadout(context, it) } },
+                    onGrenade = { scope.launch { saveGrenade(context, it) } },
                     onShot = { shot++ },
                     onReload = { reloadEnd = SystemClock.elapsedRealtime() + settings.gun.spec.reloadMs },
                     onBack = onHome,
