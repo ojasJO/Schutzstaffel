@@ -76,7 +76,7 @@ Small `GameReducer` config presets — all sharing the same rules engine:
 
 ## Priority 5 — Performance & Hardware Qualification
 
-- **Camera2 latency probe:** Run `camera/src/debug/kotlin/dev/cameramatch/camera/Camera2LatencyProbe.kt` on `CPH2491` to test whether raw Camera2 (`maxImages = 2`) cuts the observed `~94–126 ms` `camera_us` floor.
+- **Camera capture latency:** Measure whether raw Camera2 with `maxImages = 2` reduces the observed `~94–126 ms` capture delay on `CPH2491`.
 - **Adaptive frame pacing / thermal guard:** Step down analysis cadence or visual effects before sustained heat (`shell_skin mStatus >= 2`) causes frame spikes during 5-minute matches.
 - **2-phone offline LAN & separate-network tests:** Full duel, rematch, reconnect, and teardown verification on two physical Android phones.
 - **Real-room vision qualification:** Test furniture occlusion, limb gaps, empty walls, and 5-minute thermals for `PersonModel` (RTMDet-Ins tiny on NCNN), whose speed on real phones has not been measured yet.

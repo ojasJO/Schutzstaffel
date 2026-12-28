@@ -56,7 +56,7 @@ The recordings were already trimmed into short cues by [zees-games/fc-weapons](h
 | `cylinder`, `cylinder_load` | [Remington 1875 cylinder turn](https://freesound.org/s/795318/) | Guy_Personface |
 | `bolt_lift`, `bolt_back`, `bolt_forward`, `bolt_down` | [Mosin Nagant bolt cycle](https://freesound.org/s/370345/) | Zott820 |
 | `pump_back`, `pump_forward` | [Remington 870 pump](https://freesound.org/s/755495/) | TotallyPhilip |
-| `shell_one`, `shell_two`, `shell_three` | [SPAS 12 loaded with 3 shells](https://freesound.org/s/882671/) | serøutōnin--deprivəd |
+| `shell_one` | [SPAS 12 loaded with 3 shells](https://freesound.org/s/882671/) | serøutōnin--deprivəd |
 | `draw_pistol`, `draw_rifle` | [Gun draw from a holster](https://freesound.org/s/239959/) | huddwink |
 
 The standard firing cues are unchanged copies of the pinned fc-weapons `body_1.ogg` layer for each gun. `fire_carbine.ogg` uses the Carbine layer, credited to [Michel Baradari](https://opengameart.org/content/chaingun-pistol-rifle-shotgun-shots) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The other six layers retain the Free Firearm Sound Library credits above.
