@@ -210,6 +210,115 @@ class GameReducerTest {
         assertTrue(room.shot(500).reply!!.accepted)
     }
 
+    @Test
+    fun aFragHurtsOnlyAnOpponentWhoIsStillInViewWhenItGoesOff() {
+        val room = activeDuel()
+        assertTrue(room.toss(1_000, GrenadeSpec.FRAG).reply!!.accepted)
+        assertEquals(LiveGrenade(GrenadeSpec.FRAG, 2_500), room.player(1).grenade)
+        assertEquals(Reason.NO_GRENADE, room.toss(1_100, GrenadeSpec.FLASH).reply!!.reason)
+        assertEquals(Reason.TOO_EARLY, room.report(2_399, Target(2, 1)).reply!!.reason)
+        assertTrue(room.report(2_700, Target(2, 1)).reply!!.accepted)
+        assertEquals(40, room.player(2).hp)
+        assertEquals(60, room.last.events.single().damage)
+        assertEquals(GrenadeSpec.FRAG, room.last.events.single().grenade)
+        assertEquals(0, room.player(1).acceptedShots)
+        assertEquals(Reason.NO_GRENADE, room.report(2_800, Target(2, 1)).reply!!.reason)
+        assertEquals(40, room.player(2).hp)
+
+        val hidden = activeDuel()
+        hidden.toss(0, GrenadeSpec.FRAG)
+        assertTrue(hidden.report(1_600, null).reply!!.accepted)
+        assertEquals(100, hidden.player(2).hp)
+        assertNull(hidden.player(1).grenade)
+    }
+
+    @Test
+    fun aGrenadeWithoutAReportIsSpentAndANewLifeBringsAnother() {
+        val room = activeDuel()
+        room.toss(0, GrenadeSpec.FRAG)
+        assertEquals(2_500L, GameReducer.nextDeadline(room.state))
+        room.tick(2_500)
+        assertNull(room.player(1).grenade)
+        assertEquals(Reason.NO_GRENADE, room.report(2_500, Target(2, 1)).reply!!.reason)
+        assertEquals(Reason.NO_GRENADE, room.toss(2_600, GrenadeSpec.FRAG).reply!!.reason)
+        for (time in 3_000L..3_800L step 200) room.shot(time, slot = 2, target = Target(1, 1))
+        room.tick(8_800)
+        assertEquals(2L, room.player(1).lifeId)
+        assertTrue(room.toss(8_800, GrenadeSpec.FRAG, life = 2).reply!!.accepted)
+        assertNull(room.player(1).protectedUntil)
+    }
+
+    @Test
+    fun aGrenadeInTheAirStillScoresAfterItsThrowerIsOut() {
+        val room = activeDuel()
+        for (time in 0L..200L step 200) room.shot(time, target = Target(2, 1))
+        room.toss(300, GrenadeSpec.FRAG)
+        for (time in 400L..1_200L step 200) room.shot(time, slot = 2, target = Target(1, 1))
+        assertEquals(0, room.player(1).hp)
+        assertTrue(room.report(1_900, Target(2, 1)).reply!!.accepted)
+        assertEquals(listOf(EventKind.DAMAGE, EventKind.ELIMINATED), room.last.events.map { it.kind })
+        assertEquals(1, room.player(1).eliminations)
+        assertEquals(1, room.player(1).deaths)
+        assertEquals(6_200L, room.player(1).respawnAt)
+        assertEquals(Reason.ELIMINATED, room.toss(2_000, GrenadeSpec.SMOKE).reply!!.reason)
+    }
+
+    @Test
+    fun aFlashStopsEveryActionUntilItFadesOrThePlayerIsOut() {
+        val room = activeDuel()
+        room.shot(0, slot = 2)
+        room.toss(0, GrenadeSpec.FLASH)
+        room.report(1_500, Target(2, 1))
+        assertEquals(4_000L, room.player(2).flashedUntil)
+        assertEquals(100, room.player(2).hp)
+        assertEquals(Reason.FLASHED, room.shot(3_999, slot = 2).reply!!.reason)
+        assertEquals(Reason.FLASHED, room.action(3_999, 2, Command.Reload(1)).reply!!.reason)
+        assertEquals(Reason.FLASHED, room.toss(3_999, GrenadeSpec.FRAG, slot = 2).reply!!.reason)
+        assertTrue(room.shot(4_000, slot = 2).reply!!.accepted)
+
+        val beaten = activeDuel()
+        beaten.toss(0, GrenadeSpec.FLASH)
+        beaten.report(1_500, Target(2, 1))
+        for (time in 1_600L..2_400L step 200) beaten.shot(time, target = Target(2, 1))
+        assertEquals(0, beaten.player(2).hp)
+        assertNull(beaten.player(2).flashedUntil)
+    }
+
+    @Test
+    fun thickSmokeStopsHitsForBothPlayersAndThenClears() {
+        val room = activeDuel()
+        room.toss(0, GrenadeSpec.SMOKE)
+        assertEquals(1_500L, GameReducer.nextDeadline(room.state))
+        room.tick(1_500)
+        assertEquals(6_500L, room.state.smokeUntil)
+        assertNull(room.player(1).grenade)
+        room.shot(1_800, target = Target(2, 1))
+        assertEquals(80, room.player(2).hp)
+        room.shot(1_900, slot = 2, target = Target(1, 1))
+        room.shot(5_300, target = Target(2, 1))
+        assertEquals(100, room.player(1).hp)
+        assertEquals(80, room.player(2).hp)
+        assertEquals(1, room.player(1).confirmedHits)
+        room.shot(5_500, target = Target(2, 1))
+        assertEquals(60, room.player(2).hp)
+    }
+
+    @Test
+    fun aPauseHoldsTheFuseTheFlashAndTheSmoke() {
+        val room = activeDuel()
+        room.toss(0, GrenadeSpec.SMOKE)
+        room.tick(1_500)
+        room.toss(1_600, GrenadeSpec.FLASH, slot = 2)
+        room.apply(2_000, RoomInput.Disconnect(1))
+        assertEquals(Reason.PAUSED, room.report(3_200, Target(1, 1), slot = 2).reply!!.reason)
+        room.apply(6_000, RoomInput.Resume(1))
+        assertEquals(LiveGrenade(GrenadeSpec.FLASH, 7_100), room.player(2).grenade)
+        assertEquals(10_500L, room.state.smokeUntil)
+        // The smoke is still thick, so nobody can be seen well enough to be blinded.
+        assertTrue(room.report(7_100, Target(1, 1), slot = 2).reply!!.accepted)
+        assertNull(room.player(1).flashedUntil)
+    }
+
     private fun activeDuel(): Harness = Harness(
         RoomState(
             phase = Phase.ACTIVE, startAt = 0, endsAt = 300_000, ownerSlot = 1,
@@ -226,6 +335,10 @@ class GameReducerTest {
         fun action(now: Long, slot: Int, command: Command) = apply(now, RoomInput.Action(slot, command))
         fun shot(now: Long, slot: Int = 1, life: Long = 1, target: Target? = null) =
             action(now, slot, Command.Shot(life, target))
+        fun toss(now: Long, grenade: GrenadeSpec, slot: Int = 1, life: Long = 1) =
+            action(now, slot, Command.ThrowGrenade(life, grenade))
+        fun report(now: Long, target: Target?, slot: Int = 1, life: Long = 1) =
+            action(now, slot, Command.GrenadeReport(life, target))
 
         fun apply(now: Long, input: RoomInput): Transition {
             val old = state

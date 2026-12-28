@@ -336,6 +336,33 @@ fun assessShot(match: ShotMatch, firedGeneration: Long, shotgunSpread: Boolean =
     return assessReticle(frame, center, frame.completedAtNanos, firedGeneration, maxAgeNanos = Long.MAX_VALUE, shotgunSpread = shotgunSpread)
 }
 
+/** Radius of a grenade's blast around the crosshair, relative to the shorter viewport dimension. */
+const val BLAST_VIEWPORT_RADIUS = 0.3
+
+/**
+ * Judges a grenade on the frame of its blast. The opponent is hit when enough of them shows inside the blast circle.
+ * Someone who hides behind furniture in time is safe, and one exposed hand is not enough.
+ */
+fun assessBlast(match: ShotMatch, thrownGeneration: Long): ReticleResult {
+    val frame = (match as? ShotMatch.Found)?.observation ?: return ReticleResult.STALE
+    if (frame.transformGeneration != thrownGeneration) return ReticleResult.STALE
+    val step = minOf(frame.previewWidth, frame.previewHeight) * BLAST_VIEWPORT_RADIUS / BLAST_STEPS
+    val seen = mutableMapOf<Int, Int>()
+    for (y in -BLAST_STEPS..BLAST_STEPS) for (x in -BLAST_STEPS..BLAST_STEPS) {
+        if (x * x + y * y > BLAST_STEPS * BLAST_STEPS) continue
+        val person = frame.personAt(Point(frame.previewWidth / 2.0 + x * step, frame.previewHeight / 2.0 + y * step))
+        if (person != null) seen[person] = (seen[person] ?: 0) + 1
+    }
+    val caught = seen.filterValues { it >= 3 }.keys
+    return when {
+        caught.isEmpty() -> ReticleResult.NO_TARGET
+        frame.strangers.containsAll(caught) -> ReticleResult.OTHER_PERSON
+        else -> ReticleResult.VISIBLE_PERSON
+    }
+}
+
+private const val BLAST_STEPS = 6
+
 data class GroupReticleAssessment(val result: ReticleResult, val maskIndex: Int? = null)
 
 fun assessGroupReticle(

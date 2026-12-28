@@ -11,7 +11,7 @@ import org.junit.Test
 class WireCompatibilityTest {
     @Test
     fun readsAndWritesGoldenShot() {
-        val fixture = fixture("client-shot-v1")
+        val fixture = fixture("client-shot-v2")
         val result = ClientEnvelope.parseFrom(fixture)
         assertEquals(ProtocolVersion.MAJOR, result.major)
         assertEquals(0, result.minor)
@@ -32,12 +32,12 @@ class WireCompatibilityTest {
             .setLocalShotTimeMs(1200)
             .setTargetSlot(1)
             .setTargetLifeId(3)
-        assertArrayEquals(fixture, ClientEnvelope.newBuilder().setMajor(1).setShot(shot).build().toByteArray())
+        assertArrayEquals(fixture, ClientEnvelope.newBuilder().setMajor(2).setShot(shot).build().toByteArray())
     }
 
     @Test
     fun readsAndWritesGoldenCommandResult() {
-        val fixture = fixture("server-command-result-v1")
+        val fixture = fixture("server-command-result-v2")
         val decoded = ServerEnvelope.parseFrom(fixture)
         assertEquals(ServerEnvelope.BodyCase.COMMAND_RESULT, decoded.bodyCase)
         assertEquals(5L, decoded.commandResult.sequence)
@@ -54,7 +54,7 @@ class WireCompatibilityTest {
             .setRevision(9)
         assertArrayEquals(
             fixture,
-            ServerEnvelope.newBuilder().setMajor(1).setCommandResult(result).build().toByteArray(),
+            ServerEnvelope.newBuilder().setMajor(2).setCommandResult(result).build().toByteArray(),
         )
     }
 
@@ -84,7 +84,7 @@ class WireCompatibilityTest {
     @Test
     fun groupUnqualifiedRejectionAndCalibrationSlotOnlyFieldsRoundTrip() {
         assertEquals(23, RejectionReason.REJECTION_REASON_GROUP_UNQUALIFIED.number)
-        assertEquals(1, ProtocolVersion.MINOR)
+        assertEquals(0, ProtocolVersion.MINOR)
         val result = ServerEnvelope.parseFrom(
             ServerEnvelope.newBuilder()
                 .setMajor(ProtocolVersion.MAJOR)
@@ -124,14 +124,14 @@ class WireCompatibilityTest {
 
     @Test
     fun preservesUnknownFieldsAndRejectsTruncation() {
-        val fixture = fixture("client-shot-v1")
+        val fixture = fixture("client-shot-v2")
         val withFutureField = fixture + byteArrayOf(0xf8.toByte(), 0x03, 0x01)
         assertArrayEquals(withFutureField, ClientEnvelope.parseFrom(withFutureField).toByteArray())
         assertThrows(InvalidProtocolBufferException::class.java) {
             ClientEnvelope.parseFrom(fixture.copyOf(fixture.size - 1))
         }
-        assertFalse(ProtocolVersion.accepts(0))
-        assertFalse(ProtocolVersion.accepts(2))
+        assertFalse(ProtocolVersion.accepts(1))
+        assertFalse(ProtocolVersion.accepts(3))
     }
 
     private fun fixture(name: String): ByteArray =
