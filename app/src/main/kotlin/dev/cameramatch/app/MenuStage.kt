@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.snap
@@ -127,9 +128,12 @@ internal fun MenuStage(
     var weaponFrameReady by remember { mutableStateOf(false) }
     LaunchedEffect(still) {
         if (startupComplete) return@LaunchedEffect
-        if (!still) reveal.animateTo(1f, tween(240, easing = Settle))
         snapshotFlow { weaponFrameReady }.first { it }
-        if (!still) reveal.animateTo(2f, tween(260, easing = Settle))
+        if (!still) {
+            // The first buffer is visible. Give the home UI a frame to lay out behind the reticle.
+            withFrameNanos { }
+            reveal.animateTo(1f, tween(420, easing = LinearEasing))
+        }
         startupComplete = true
     }
     LaunchedEffect(settings.loaded, visible) {
@@ -235,29 +239,35 @@ internal fun MenuStage(
 
 @Composable
 private fun WeaponStartup(progress: State<Float>) {
-    Box(
+    Canvas(
         Modifier.fillMaxSize()
-            .graphicsLayer { alpha = 1f - (progress.value - 1f).coerceIn(0f, 1f) }
-            .background(StageBlack)
-            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
-            .safeDrawingPadding(),
-        contentAlignment = Alignment.Center,
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                }
+            },
     ) {
-        Canvas(Modifier.fillMaxHeight(0.72f).fillMaxWidth(0.62f)) {
-            val lock = progress.value.coerceIn(0f, 1f)
-            val exit = (progress.value - 1f).coerceIn(0f, 1f)
-            val angle = -45f * (1f - lock)
-            val radius = size.minDimension * lerp(0.27f, 0.18f, lock) * (1f + exit * 1.35f)
-            val topLeft = center - Offset(radius, radius)
-            val diameter = Size(radius * 2f, radius * 2f)
-            val stroke = Stroke(1.25.dp.toPx())
-            repeat(4) { index ->
-                drawArc(StageGold, angle + 14f + index * 90f, 62f, false, topLeft, diameter, style = stroke)
-                val radians = Math.toRadians((angle + index * 90f).toDouble())
-                val direction = Offset(kotlin.math.cos(radians).toFloat(), kotlin.math.sin(radians).toFloat())
-                drawLine(StageGold, center + direction * (radius * 0.84f),
-                    center + direction * (radius * 1.12f), stroke.width)
-            }
+        val time = progress.value
+        val lock = (time / 0.44f).coerceIn(0f, 1f)
+        val expand = ((time - 0.44f) / 0.56f).coerceIn(0f, 1f)
+        val contraction = lock * lock * (3f - 2f * lock)
+        val reveal = expand * expand * (3f - 2f * expand)
+        val opacity = 1f - reveal
+        drawRect(StageBlack.copy(alpha = opacity))
+
+        val angle = lerp(-36f, 0f, contraction) + 16f * reveal
+        val radius = size.minDimension * (lerp(0.19f, 0.13f, contraction) + 0.19f * reveal)
+        val topLeft = center - Offset(radius, radius)
+        val diameter = Size(radius * 2f, radius * 2f)
+        val stroke = Stroke(1.25.dp.toPx())
+        val ink = StageGold.copy(alpha = opacity)
+        repeat(4) { index ->
+            val rotation = angle + index * 90f
+            drawArc(ink, rotation + 14f, 62f, false, topLeft, diameter, style = stroke)
+            val radians = Math.toRadians(rotation.toDouble())
+            val direction = Offset(kotlin.math.cos(radians).toFloat(), kotlin.math.sin(radians).toFloat())
+            drawLine(ink, center + direction * (radius * 0.84f),
+                center + direction * (radius * 1.12f), stroke.width)
         }
     }
 }

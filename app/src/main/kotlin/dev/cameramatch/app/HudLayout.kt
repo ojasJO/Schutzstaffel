@@ -109,7 +109,10 @@ internal fun BoxScope.HudPiece(layout: HudLayout, part: HudPart, mirrored: Boole
     val density = LocalDensity.current
     val order = if (part == HudPart.GRENADE && part !in layout.parts) -1f else 0f
     val overlay = LocalHudEditorOverlay.current
-    Box(Modifier.align(placement.alignment()).zIndex(order)) {
+    val edgeOffset = if (part == HudPart.TRAINING_BACK && placement.x == part.x && placement.y == part.y) {
+        Modifier.offset(x = (-8).dp, y = (-8).dp)
+    } else Modifier
+    Box(Modifier.align(placement.alignment()).then(edgeOffset).zIndex(order)) {
         val visual = Modifier.alpha(placement.opacity)
         Box(if (overlay == null) visual else visual.clearAndSetSemantics {}) {
             CompositionLocalProvider(

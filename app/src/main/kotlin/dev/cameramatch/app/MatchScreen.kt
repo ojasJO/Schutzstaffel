@@ -1711,14 +1711,21 @@ internal fun RoundHud(
                     modifier = Modifier.align(Alignment.Center).offset(x = 32.dp, y = (-26).dp),
                 )
             }
-            status?.let {
-                HudPill(
-                    modifier = if (statusAtCenter) Modifier.align(Alignment.Center).offset(y = 52.dp)
-                    else Modifier.align(Alignment.TopCenter).padding(top = 54.dp),
-                    strong = statusAtCenter,
-                    accentBorder = statusAtCenter,
-                ) {
-                    Text(it, style = MaterialTheme.typography.labelMedium, color = AltPalette.WarmOffWhite)
+            status?.let { message ->
+                if (statusAtCenter) {
+                    HudPill(
+                        modifier = Modifier.align(Alignment.Center).offset(y = 52.dp),
+                        strong = true,
+                        accentBorder = true,
+                    ) {
+                        Text(message, style = MaterialTheme.typography.labelMedium, color = AltPalette.WarmOffWhite)
+                    }
+                } else {
+                    OutlinedHudText(
+                        message,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 54.dp),
+                    )
                 }
             }
 

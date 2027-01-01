@@ -122,9 +122,9 @@ internal fun AimPicture(
             val elimination = marker == HitMarker.ELIMINATION
             val direction = Offset(x, y)
             val from = center + direction * 5.dp.toPx()
-            val to = center + direction * (if (elimination) 15.dp else 11.dp).toPx()
-            drawLine(Color.Black.copy(alpha = 0.85f), from, to, 4.dp.toPx(), StrokeCap.Square)
-            drawLine(Color.White, from, to, 2.dp.toPx(), StrokeCap.Square)
+            val to = center + direction * (if (elimination) 15.dp else 12.dp).toPx()
+            drawLine(Color.Black.copy(alpha = 0.75f), from, to, 4.dp.toPx(), StrokeCap.Round)
+            drawLine(Color.White, from, to, 2.dp.toPx(), StrokeCap.Round)
         }
     }
 }
