@@ -49,6 +49,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -117,12 +121,25 @@ internal fun MenuStage(
     val still = settings.reducedMotion
     val scope = rememberCoroutineScope()
     val turn = remember { Animatable(0f) }
-    val entry = remember { Animatable(0f) }
+    val reveal = remember { Animatable(0f) }
+    var mountWeapon by remember { mutableStateOf(false) }
+    var startupComplete by remember { mutableStateOf(false) }
+    var weaponFrameReady by remember { mutableStateOf(false) }
+    LaunchedEffect(still) {
+        if (startupComplete) return@LaunchedEffect
+        if (!still) reveal.animateTo(1f, tween(240, easing = Settle))
+        snapshotFlow { weaponFrameReady }.first { it }
+        if (!still) reveal.animateTo(2f, tween(260, easing = Settle))
+        startupComplete = true
+    }
+    LaunchedEffect(settings.loaded, visible) {
+        if (settings.loaded && visible && !mountWeapon) {
+            withFrameNanos { }
+            mountWeapon = true
+        }
+    }
     var shot by remember { mutableLongStateOf(0L) }
     var reloadEnd by remember(settings.gun) { mutableLongStateOf(0L) }
-    LaunchedEffect(settings.loaded) {
-        if (settings.loaded) entry.animateTo(1f, if (still) snap() else tween(250, easing = Settle))
-    }
     LaunchedEffect(loadoutOpen) { if (!loadoutOpen) turn.animateTo(0f, spring(stiffness = 120f)) }
     LaunchedEffect(reloadEnd) {
         if (reloadEnd > 0) {
@@ -136,8 +153,8 @@ internal fun MenuStage(
     AltRealityTheme {
         BoxWithConstraints(
             Modifier.fillMaxSize().graphicsLayer { alpha = if (visible) 1f else 0f }
-                .background(StageBlack).pointerInput(still, visible) {
-                if (!visible) return@pointerInput
+                .background(StageBlack).pointerInput(still, visible, startupComplete) {
+                if (!visible || !startupComplete) return@pointerInput
                 val speed = VelocityTracker()
                 val perPixel = 220f / size.width.coerceAtLeast(1)
                 detectHorizontalDragGestures(
@@ -159,8 +176,8 @@ internal fun MenuStage(
             val wide = maxWidth >= 600.dp && maxWidth > maxHeight
             val home = if (wide) WideHome else TallHome
             val loadout = if (wide) WideLoadout else TallLoadout
-            if (visible) StageBackdrop(home, loadout, wide, open, entry.asState(), turn.asState())
-            if (settings.loaded) WeaponLayer(
+            if (visible) StageBackdrop(home, loadout, wide, open, turn.asState())
+            if (mountWeapon) WeaponLayer(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     val place = open.value
                     val scale = lerp(home.scale, loadout.scale, place)
@@ -171,7 +188,7 @@ internal fun MenuStage(
                 },
                 loadout = settings.loadout,
                 mirrored = false,
-                reducedMotion = still,
+                reducedMotion = still || !startupComplete,
                 volume = if (loadoutOpen) settings.volume else 0f,
                 haptics = settings.haptics && loadoutOpen,
                 strongHaptics = settings.strongHaptics,
@@ -181,21 +198,23 @@ internal fun MenuStage(
                 showcase = { turn.value },
                 rendering = visible,
                 homeShowcase = !loadoutOpen,
+                prepareAudio = loadoutOpen,
+                onFirstFrame = { if (it) weaponFrameReady = true },
             )
             if (!visible) return@BoxWithConstraints
             val shift = if (still) 0 else 1
-            AnimatedVisibility(
+            if (weaponFrameReady) AnimatedVisibility(
                 !loadoutOpen,
-                enter = fadeIn(tween(260)) + slideInHorizontally(tween(420, easing = Settle)) { -it / 14 * shift },
+                enter = fadeIn(tween(if (still) 0 else 180)) + slideInHorizontally(tween(420, easing = Settle)) { -it / 14 * shift },
                 exit = fadeOut(tween(140)) + slideOutHorizontally(tween(220)) { -it / 14 * shift },
             ) {
                 val large = LocalDensity.current.fontScale > 1.3f
                 HomeControls(
-                    settings, wide, large, entry.asState(), onLoadout, onPlay, onPractice, onGuide, onSettings,
+                    settings, wide, large, onLoadout, onPlay, onPractice, onGuide, onSettings,
                 )
             }
             AnimatedVisibility(
-                loadoutOpen,
+                startupComplete && loadoutOpen,
                 enter = fadeIn(tween(260, delayMillis = 60)) + slideInVertically(tween(460, easing = Settle)) { it / 10 * shift },
                 exit = fadeOut(tween(140)) + slideOutVertically(tween(220)) { it / 10 * shift },
             ) {
@@ -208,6 +227,36 @@ internal fun MenuStage(
                     onReload = { reloadEnd = SystemClock.elapsedRealtime() + settings.gun.spec.reloadMs },
                     onBack = onHome,
                 )
+            }
+            if (!startupComplete) WeaponStartup(reveal.asState())
+        }
+    }
+}
+
+@Composable
+private fun WeaponStartup(progress: State<Float>) {
+    Box(
+        Modifier.fillMaxSize()
+            .graphicsLayer { alpha = 1f - (progress.value - 1f).coerceIn(0f, 1f) }
+            .background(StageBlack)
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
+            .safeDrawingPadding(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxHeight(0.72f).fillMaxWidth(0.62f)) {
+            val lock = progress.value.coerceIn(0f, 1f)
+            val exit = (progress.value - 1f).coerceIn(0f, 1f)
+            val angle = -45f * (1f - lock)
+            val radius = size.minDimension * lerp(0.27f, 0.18f, lock) * (1f + exit * 1.35f)
+            val topLeft = center - Offset(radius, radius)
+            val diameter = Size(radius * 2f, radius * 2f)
+            val stroke = Stroke(1.25.dp.toPx())
+            repeat(4) { index ->
+                drawArc(StageGold, angle + 14f + index * 90f, 62f, false, topLeft, diameter, style = stroke)
+                val radians = Math.toRadians((angle + index * 90f).toDouble())
+                val direction = Offset(kotlin.math.cos(radians).toFloat(), kotlin.math.sin(radians).toFloat())
+                drawLine(StageGold, center + direction * (radius * 0.84f),
+                    center + direction * (radius * 1.12f), stroke.width)
             }
         }
     }
@@ -222,7 +271,6 @@ private fun HomeControls(
     settings: GameSettings,
     wide: Boolean,
     large: Boolean,
-    entry: State<Float>,
     onLoadout: () -> Unit,
     onPlay: () -> Unit,
     onPractice: () -> Unit,
@@ -233,11 +281,6 @@ private fun HomeControls(
     val activate: (() -> Unit) -> Unit = { action ->
         view.playSoundEffect(SoundEffectConstants.CLICK)
         action()
-    }
-    fun Modifier.arrive(delay: Float) = graphicsLayer {
-        val progress = ((entry.value - delay) / (1 - delay)).coerceIn(0f, 1f)
-        alpha = progress
-        translationX = if (settings.reducedMotion) 0f else (progress - 1f) * 10.dp.toPx()
     }
     BoxWithConstraints(
         Modifier.fillMaxSize().safeDrawingPadding()
@@ -286,18 +329,18 @@ private fun HomeControls(
                 Column(
                     Modifier.weight(0.41f).padding(top = if (compact) 24.dp else 46.dp, end = 20.dp),
                 ) {
-                    Box(Modifier.arrive(0f)) { brand() }
-                    Box(Modifier.padding(top = if (compact) 26.dp else 38.dp).arrive(0.18f)) { actions() }
+                    Box(Modifier) { brand() }
+                    Box(Modifier.padding(top = if (compact) 26.dp else 38.dp)) { actions() }
                 }
                 Box(Modifier.weight(0.59f).fillMaxHeight()) {
                     GunLabel(settings, { activate(onLoadout) },
-                        Modifier.align(Alignment.BottomEnd).fillMaxWidth().padding(start = 14.dp).arrive(0.25f))
+                        Modifier.align(Alignment.BottomEnd).fillMaxWidth().padding(start = 14.dp))
                 }
             }
         } else {
-            Box(Modifier.align(Alignment.TopStart).padding(top = 48.dp).arrive(0f)) { brand() }
+            Box(Modifier.align(Alignment.TopStart).padding(top = 48.dp)) { brand() }
             Column(
-                Modifier.align(Alignment.BottomCenter).widthIn(max = 420.dp).fillMaxWidth().arrive(0.18f),
+                Modifier.align(Alignment.BottomCenter).widthIn(max = 420.dp).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -305,7 +348,7 @@ private fun HomeControls(
                 actions()
             }
         }
-        Row(Modifier.align(Alignment.TopEnd).arrive(0.25f)) {
+        Row(Modifier.align(Alignment.TopEnd)) {
             StageUtility(stringResource(R.string.how_to_play), StageSymbol.Guide) { activate(onGuide) }
             StageUtility(stringResource(R.string.settings), StageSymbol.Settings) { activate(onSettings) }
         }
@@ -452,11 +495,10 @@ private fun StageGlyph(icon: StageSymbol, color: Color) {
 /** A dark wall with a lit panel and a sight around the gun. The sight closes in when the page opens. */
 @Composable
 private fun StageBackdrop(
-    home: Place, loadout: Place, wide: Boolean, open: State<Float>, entry: State<Float>, turn: State<Float>,
+    home: Place, loadout: Place, wide: Boolean, open: State<Float>, turn: State<Float>,
 ) {
     Canvas(Modifier.fillMaxSize()) {
         val place = open.value
-        val arrived = entry.value
         val focus = Offset(lerp(home.x, loadout.x, place) * size.width, lerp(home.y, loadout.y, place) * size.height)
         if (wide) {
             val panel = Path().apply {
@@ -474,12 +516,12 @@ private fun StageBackdrop(
         val reach = size.minDimension * 0.95f
         drawCircle(
             Brush.radialGradient(
-                listOf(Color(0xFF3A3227).copy(alpha = 0.35f * arrived), Color.Transparent), center = focus, radius = reach,
+                listOf(Color(0xFF3A3227).copy(alpha = 0.35f), Color.Transparent), center = focus, radius = reach,
             ),
             reach, focus,
         )
-        val radius = size.minDimension * lerp(home.ring, loadout.ring, place) * (1.28f - 0.28f * arrived)
-        ring(focus, radius, arrived * lerp(1f, 0.34f, place), turn.value * 0.12f)
+        val radius = size.minDimension * lerp(home.ring, loadout.ring, place)
+        ring(focus, radius, lerp(1f, 0.34f, place), turn.value * 0.12f)
     }
 }
 

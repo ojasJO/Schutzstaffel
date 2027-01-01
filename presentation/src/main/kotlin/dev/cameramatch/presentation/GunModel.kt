@@ -77,10 +77,12 @@ internal class Piece(private val studio: Studio, bytes: ByteBuffer, wait: Boolea
 }
 
 /** A gun with its attachments and finish. It can be drawn once [ready] has returned true. */
-internal class GunModel(private val studio: Studio, var loadout: Loadout, files: GunFiles) {
+internal class GunModel(private val studio: Studio, var loadout: Loadout, files: GunFiles, staged: Boolean = false) {
     private val gun = Piece(studio, files.gun, wait = false)
-    private val muzzle = files.muzzle?.let { Piece(studio, it, wait = false) }
-    private val sight = files.sight?.let { Piece(studio, it, wait = false) }
+    private var pendingMuzzle = files.muzzle.takeIf { staged }
+    private var pendingSight = files.sight.takeIf { staged }
+    private var muzzle = files.muzzle?.takeUnless { staged }?.let { Piece(studio, it, wait = false) }
+    private var sight = files.sight?.takeUnless { staged }?.let { Piece(studio, it, wait = false) }
     private var paint = files.paint
     private val painted = mutableListOf<Texture>()
     private var assembled = false
@@ -108,7 +110,17 @@ internal class GunModel(private val studio: Studio, var loadout: Loadout, files:
 
     fun ready(): Boolean {
         if (assembled) return true
-        // Ask every piece on every call, so that they load side by side.
+        // On cold showcase entry, give Compose a frame between creating each model.
+        pendingMuzzle?.let {
+            muzzle = Piece(studio, it, wait = false)
+            pendingMuzzle = null
+            return false
+        }
+        pendingSight?.let {
+            sight = Piece(studio, it, wait = false)
+            pendingSight = null
+            return false
+        }
         val waiting = listOfNotNull(gun, muzzle, sight).count { !it.ready() }
         if (waiting > 0) return false
         assemble()

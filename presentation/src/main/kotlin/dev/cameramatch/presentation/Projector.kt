@@ -47,6 +47,8 @@ internal class Projector(context: Context, private val showcase: Boolean, privat
     var aiming = false
     /** Degrees the player has turned the gun in the showcase. */
     var turn = 0f
+    var onFirstFrame: ((Boolean) -> Unit)? = null
+    private var firstFrameShown = false
     var homeShowcase = false
     var shot: Long? = null
     var fired = -1000L
@@ -61,6 +63,7 @@ internal class Projector(context: Context, private val showcase: Boolean, privat
     private var slowFrames = 0
     private var slowUntil = 0L
     private var previousTick = 0L
+    private var showcaseMotionStart = 0L
     private val clock = Choreographer.getInstance()
 
     init {
@@ -105,12 +108,19 @@ internal class Projector(context: Context, private val showcase: Boolean, privat
         }
     }
 
-    override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
+    override fun onSurfaceTextureUpdated(t: SurfaceTexture) {
+        if (firstFrameShown || lastFrame == 0L) return
+        firstFrameShown = true
+        onFirstFrame?.invoke(true)
+    }
 
     override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
         clock.removeFrameCallback(this)
         render?.close()
         render = null
+        if (firstFrameShown) onFirstFrame?.invoke(false)
+        firstFrameShown = false
+        lastFrame = 0L
         return true
     }
 
@@ -136,7 +146,10 @@ internal class Projector(context: Context, private val showcase: Boolean, privat
         // Standing still needs half the frames, which leaves more of the phone for the camera.
         val interval = if ((action || showcase || training) && time >= slowUntil) 0L else 31_000_000L
         if (moving || state != lastState || lastFrame == 0L || (motion && time - lastFrame >= interval)) {
-            val hold = Hold(motion, left, fired, reloadEnd, reloadDurationMs, raised, aim, turn, homeShowcase, range)
+            if (showcase && !motion) showcaseMotionStart = 0L
+            if (showcase && motion && showcaseMotionStart == 0L) showcaseMotionStart = now
+            val hold = Hold(motion, left, fired, reloadEnd, reloadDurationMs, raised, aim, turn, homeShowcase,
+                range, now - showcaseMotionStart)
             if (overlay.frame(time, now, hold)) {
                 lastFrame = time
                 lastState = state
@@ -156,7 +169,7 @@ internal const val HAND_FOV = 57.0
 /** What the player is doing with the gun in one frame. */
 private class Hold(
     val motion: Boolean, val left: Boolean, val fired: Long, val reloadEnd: Long, val reloadMs: Long, val raised: Long,
-    val aim: Float, val turn: Float, val homeShowcase: Boolean, val range: RangeScene?,
+    val aim: Float, val turn: Float, val homeShowcase: Boolean, val range: RangeScene?, val showcaseElapsed: Long,
 )
 
 private class Overlay(
@@ -174,14 +187,21 @@ private class Overlay(
     private val room = if (training) TrainingRoom(studio) else null
     private var model: GunModel? = null
     private var next: GunModel? = null
-    private var ticket = 0
+    @Volatile private var ticket = 0
     private var closed = false
     private var aspect = 1f
 
     init {
         scene.indirectLight = studio.light
         // The studio lights the gun evenly. This lamp from the upper left gives metal its bright edges.
-        LightManager.Builder(LightManager.Type.DIRECTIONAL).color(1f, 0.94f, 0.84f).intensity(if (showcase) 6f else 2.2f)
+        val keyIntensity = when {
+            showcase -> 5f
+            training -> 1.65f
+            else -> 2.2f
+        }
+        LightManager.Builder(LightManager.Type.DIRECTIONAL)
+            .color(1f, if (showcase) 0.97f else 0.94f, if (showcase) 0.91f else 0.84f)
+            .intensity(keyIntensity)
             .direction(0.45f, -0.75f, -0.55f).castShadows(false).build(engine, lampId)
         scene.addEntity(lampId)
         view.scene = scene
@@ -219,6 +239,7 @@ private class Overlay(
         val repaint = current != null && loadout.finish != Finish.FACTORY &&
             current.loadout == loadout.copy(finish = current.loadout.finish)
         Studio.reader.execute {
+            if (mine != ticket) return@execute
             val paint = if (repaint) GunFiles.paint(studio, loadout) else null
             val files = if (repaint) null else GunFiles.read(studio, loadout)
             Studio.post {
@@ -227,7 +248,7 @@ private class Overlay(
                     current!!.repaint(loadout, paint!!)
                 } else {
                     next?.destroy()
-                    next = GunModel(studio, loadout, files)
+                    next = GunModel(studio, loadout, files, staged = showcase && model == null)
                 }
             }
         }
@@ -242,7 +263,7 @@ private class Overlay(
             model = fresh
             next = null
             old?.destroy()
-            if (old == null || old.loadout.gun != fresh.loadout.gun) arrived()
+            if ((!showcase && old == null) || (old != null && old.loadout.gun != fresh.loadout.gun)) arrived()
         }
         return model != null
     }
@@ -267,7 +288,7 @@ private class Overlay(
             val drift = if (hold.motion) {
                 val sweep = if (hold.homeShowcase) 24f else 7f
                 val period = if (hold.homeShowcase) 16_000 else 9_000
-                sweep * sin(now % period / period.toDouble() * 2 * Math.PI).toFloat()
+                sweep * sin(hold.showcaseElapsed % period / period.toDouble() * 2 * Math.PI).toFloat()
             } else 0f
             val half = tan(Math.toRadians(SHOW_FOV / 2)).toFloat()
             // Every gun leaves room for a silencer, so fitting one does not move the picture.
@@ -301,6 +322,7 @@ private class Overlay(
 
     fun close() {
         closed = true
+        ticket++
         model?.let {
             it.leave(scene)
             it.destroy()

@@ -6,6 +6,8 @@ import com.google.android.filament.Viewport
 import com.google.android.filament.View as FilamentView
 import java.nio.ByteBuffer
 import kotlin.math.atan
+import kotlin.math.exp
+import kotlin.math.sin
 import kotlin.math.tan
 
 /** Where the player looks in the virtual range and what its target does. Angles are in degrees. */
@@ -15,10 +17,13 @@ data class RangeScene(
     val targetDown: Boolean,
     val hitAtMs: Long,
     val targetX: Float = 0f,
+    val downAtMs: Long = -1_000L,
+    val respawnAtMs: Long = -1_000L,
 ) {
     companion object {
         const val TARGET_DISTANCE = 6f
         const val TARGET_RADIUS = 0.55f
+        const val VERTICAL_FOV = HAND_FOV
 
         fun targetPlaneOffset(viewportFraction: Double, zoom: Float): Double =
             2 * TARGET_DISTANCE * tan(Math.toRadians(HAND_FOV / 2)) * viewportFraction / zoom
@@ -102,8 +107,43 @@ internal class TrainingRoom(private val studio: Studio) {
         }
         animator.updateBoneMatrices()
         Matrix.setIdentityM(place, 0)
-        Matrix.translateM(place, 0, range.targetX, if (range.targetDown) -1.03f else 0f, -RangeScene.TARGET_DISTANCE)
-        if (range.targetDown) Matrix.rotateM(place, 0, 65f, 1f, 0f, 0f)
+        var targetY = if (range.targetDown) -1.03f else 0f
+        var targetZ = -RangeScene.TARGET_DISTANCE
+        var tiltX = if (range.targetDown) 65f else 0f
+        if (motion) {
+            if (range.targetDown) {
+                val downAge = now - range.downAtMs
+                if (downAge in 0..260) {
+                    val t = downAge / 260f
+                    val fall = t * t * (3f - 2f * t)
+                    val settle = sin(t * Math.PI).toFloat() * 0.06f
+                    targetY = -1.03f * fall - settle
+                    tiltX = 65f * fall + settle * 40f
+                }
+            } else {
+                val respawnAge = now - range.respawnAtMs
+                if (respawnAge in 0..280) {
+                    val t = respawnAge / 280f
+                    // Re-entry eases near the hit volume once the target is live again.
+                    val c = 1.35f
+                    val u = t - 1f
+                    val rise = 1f + (c + 1f) * u * u * u + c * u * u
+                    targetY = -0.12f * (1f - rise)
+                    tiltX = 12f * (1f - rise)
+                } else {
+                    // Subtle hover keeps the drone alive without drifting outside TARGET_RADIUS.
+                    targetY += 0.025f * sin(now * 2.0 * Math.PI / 2400.0).toFloat()
+                }
+                if (hitAge in 0..320) {
+                    val k = exp(-hitAge / 95.0).toFloat() * sin(hitAge * Math.PI / 160.0).toFloat().coerceAtLeast(0f)
+                    targetZ += 0.14f * k
+                    targetY -= 0.05f * k
+                    tiltX -= 11f * k
+                }
+            }
+        }
+        Matrix.translateM(place, 0, range.targetX, targetY, targetZ)
+        if (tiltX != 0f) Matrix.rotateM(place, 0, tiltX, 1f, 0f, 0f)
         val transforms = engine.transformManager
         transforms.setTransform(transforms.getInstance(drone.root), place)
     }

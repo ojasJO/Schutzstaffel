@@ -22,7 +22,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -59,49 +58,33 @@ internal fun aimProgress(aiming: Boolean, sight: Sight, camera: CameraSession?, 
 
 @Composable
 internal fun AimButton(sight: Sight, aiming: Boolean, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val ink = if (aiming) AltPalette.SoftBlack else AltPalette.WarmOffWhite.copy(alpha = if (enabled) 1f else 0.4f)
+    val ink = (if (aiming) AltPalette.ChampagneGold else AltPalette.WarmOffWhite)
+        .copy(alpha = if (enabled) 1f else 0.42f)
     val label = when {
         aiming -> "Stop aiming"
         sight == Sight.SCOPE -> "Use scope"
         else -> "Aim down sights"
     }
-    Column(
-        modifier = modifier
-            .size(68.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(
-                when {
-                    aiming -> AltPalette.ChampagneGold
-                    enabled -> AltPalette.HudSurfaceStrong
-                    else -> AltPalette.HudSurface.copy(alpha = 0.42f)
-                }
-            )
-            .border(1.4.dp, AltPalette.ChampagneGold.copy(alpha = if (enabled) 1f else 0.2f), RoundedCornerShape(9.dp))
+    androidx.compose.foundation.layout.Box(
+        modifier.size(hudTouchSize(54.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+        contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(28.dp)) {
-            val line = 1.8.dp.toPx()
-            val radius = size.minDimension * 0.36f
-            drawCircle(ink, radius, style = Stroke(line))
-            for ((x, y) in Directions) {
-                drawLine(ink, center + Offset(x, y) * (radius * 0.45f), center + Offset(x, y) * (radius * 1.38f), line, StrokeCap.Round)
-            }
-        }
-        Text(
-            if (sight.zoom % 1f == 0f) "${sight.zoom.toInt()}x" else "${sight.zoom}x",
-            color = ink,
-            style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp),
-        )
+        androidx.compose.foundation.layout.Box(
+            Modifier.size(54.dp)
+                .background(Color.Black.copy(alpha = if (aiming) 0.40f else 0.26f), androidx.compose.foundation.shape.CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { FireReticleIcon(ink, 32.dp) }
     }
 }
 
 /** The crosshair at the hip, or what the player sees through the fitted sight. [aim] is read while drawing. */
+internal enum class HitMarker { HIT, ELIMINATION }
+
 @Composable
 internal fun AimPicture(
-    sight: Sight, aim: State<Float>, spread: Boolean, onTarget: Boolean, protected: Boolean, confirmed: Boolean,
+    sight: Sight, aim: State<Float>, spread: Boolean, onTarget: Boolean, protected: Boolean, marker: HitMarker?,
 ) {
     Canvas(Modifier.fillMaxSize()) {
         val aimed = aim.value
@@ -135,11 +118,13 @@ internal fun AimPicture(
             drawCircle(color.copy(alpha = 0.45f * (1f - scoped)),
                 size.minDimension * SHOTGUN_VIEWPORT_RADIUS.toFloat(), style = Stroke(1.4.dp.toPx()))
         }
-        if (confirmed) for ((x, y) in Diagonals) {
-            val from = center + Offset(x, y) * 5.dp.toPx()
-            val to = center + Offset(x, y) * 12.dp.toPx()
-            drawLine(Color.Black.copy(alpha = 0.75f), from, to, 4.dp.toPx(), StrokeCap.Round)
-            drawLine(AltPalette.WarmOffWhite, from, to, 2.dp.toPx(), StrokeCap.Round)
+        if (marker != null) for ((x, y) in Diagonals) {
+            val elimination = marker == HitMarker.ELIMINATION
+            val direction = Offset(x, y)
+            val from = center + direction * 5.dp.toPx()
+            val to = center + direction * (if (elimination) 15.dp else 11.dp).toPx()
+            drawLine(Color.Black.copy(alpha = 0.85f), from, to, 4.dp.toPx(), StrokeCap.Square)
+            drawLine(Color.White, from, to, 2.dp.toPx(), StrokeCap.Square)
         }
     }
 }

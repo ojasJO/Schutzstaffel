@@ -125,8 +125,8 @@ internal fun LoadoutControls(
             Modifier.align(Alignment.End).padding(end = 24.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            PreviewAction("Try shot", !busy, onShot) { BulletIcon(it) }
-            PreviewAction("Try reload", !busy, onReload) { ReloadLineIcon(it, 24.dp) }
+            PreviewAction("Try shot", !busy, onShot) { HudCartridgeIcon(it, 26.dp) }
+            PreviewAction("Try reload", !busy, onReload) { HudMagazineIcon(it, 24.dp) }
         }
         Column(
             Modifier.fillMaxWidth()

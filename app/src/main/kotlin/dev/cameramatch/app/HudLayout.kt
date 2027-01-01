@@ -2,9 +2,9 @@ package dev.cameramatch.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -12,6 +12,23 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import kotlin.math.roundToInt
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import dev.cameramatch.presentation.RangeScene
+import dev.cameramatch.presentation.WeaponLayer
+import dev.cameramatch.vision.ReticleResult
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -31,6 +48,8 @@ internal enum class HudPart(val label: String, val x: Float, val y: Float, val m
     // Opposite Fire, so that one thumb aims while the other fires.
     AIM("Aim", 0f, 0.7f, true),
     GRENADE("Grenade", 1f, 0.5f, true),
+    TRAINING_BACK("Back", 0f, 0f),
+    TRAINING_MENU("Menu", 1f, 0f),
 }
 
 internal data class HudPlacement(val x: Float, val y: Float, val scale: Float = 1f, val opacity: Float = 1f) {
@@ -46,7 +65,7 @@ internal data class HudLayout(val parts: Map<HudPart, HudPlacement> = emptyMap()
     }
 
     private fun grenadeDefault(mirrored: Boolean): HudPlacement {
-        val occupied = HudPart.entries.filter { it != HudPart.GRENADE }.map { placement(it, mirrored) }
+        val occupied = HudPart.entries.filter { it != HudPart.GRENADE && it != HudPart.TRAINING_BACK && it != HudPart.TRAINING_MENU }.map { placement(it, mirrored) }
         val edge = if (mirrored) 0f else 1f
         val candidates = listOf(
             edge to 0.5f, edge to 0.28f, edge to 0.72f,
@@ -78,21 +97,67 @@ internal data class HudLayout(val parts: Map<HudPart, HudPlacement> = emptyMap()
     }
 }
 
+private val LocalHudScale = compositionLocalOf { 1f }
+private val LocalHudEditorOverlay = compositionLocalOf<(@Composable BoxScope.(HudPart) -> Unit)?> { null }
+
+@Composable
+internal fun hudTouchSize(visualSize: Dp): Dp = maxOf(visualSize, 48.dp / LocalHudScale.current)
+
 @Composable
 internal fun BoxScope.HudPiece(layout: HudLayout, part: HudPart, mirrored: Boolean, content: @Composable () -> Unit) {
     val placement = layout.placement(part, mirrored)
     val density = LocalDensity.current
     val order = if (part == HudPart.GRENADE && part !in layout.parts) -1f else 0f
-    Box(Modifier.align(placement.alignment()).alpha(placement.opacity).zIndex(order)) {
-        CompositionLocalProvider(LocalDensity provides Density(density.density * placement.scale, density.fontScale), content = content)
+    val overlay = LocalHudEditorOverlay.current
+    Box(Modifier.align(placement.alignment()).zIndex(order)) {
+        val visual = Modifier.alpha(placement.opacity)
+        Box(if (overlay == null) visual else visual.clearAndSetSemantics {}) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density * placement.scale, density.fontScale),
+                LocalHudScale provides placement.scale,
+                content = content,
+            )
+        }
+        overlay?.invoke(this, part)
     }
 }
 
+internal enum class HudPreviewMode { MATCH, RANGE, CAMERA }
+
 @Composable
-internal fun HudLayoutEditor(initial: HudLayout, mirrored: Boolean, onClose: () -> Unit, onSave: (HudLayout) -> Unit) {
+internal fun HudLayoutEditor(
+    initial: HudLayout,
+    settings: GameSettings,
+    mode: HudPreviewMode,
+    onClose: () -> Unit,
+    onSave: (HudLayout) -> Unit,
+) {
+    val mirrored = settings.mirrored
+    val loadout = settings.loadout
     var layout by remember { mutableStateOf(initial) }
-    var selected by remember { mutableStateOf(HudPart.FIRE) }
-    val current = layout.placement(selected, mirrored)
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    var showTools by remember { mutableStateOf(true) }
+    val practiceHeader: @Composable BoxScope.() -> Unit = {
+        TrainingHudHeader(
+            settings.copy(hudLayout = layout), onBack = {}, onSwitchMode = {},
+            cameraMode = mode == HudPreviewMode.CAMERA, choose = {}, onSettings = {},
+            drills = if (mode == HudPreviewMode.RANGE) ({ DrillMenuButton(false, onClick = {}) }) else null,
+        ) {
+            if (mode == HudPreviewMode.CAMERA) {
+                OutlinedHudText("Camera practice", style = MaterialTheme.typography.labelMedium)
+            } else {
+                TrainingReadout("Target 100 / 100")
+            }
+        }
+    }
+    var selected by remember { mutableStateOf<HudPart?>(null) }
+    val bounds = remember { mutableStateMapOf<HudPart, Rect>() }
+    val overlap by remember {
+        derivedStateOf {
+            val pieces = bounds.values.toList()
+            pieces.indices.any { i -> (i + 1 until pieces.size).any { j -> pieces[i].overlaps(pieces[j]) } }
+        }
+    }
     val sliderColors = SliderDefaults.colors(
         thumbColor = AltPalette.ChampagneGold,
         activeTrackColor = AltPalette.ChampagneGold,
@@ -102,44 +167,124 @@ internal fun HudLayoutEditor(initial: HudLayout, mirrored: Boolean, onClose: () 
         val stored = if (part.mirrored && mirrored) displayed.copy(x = 1 - displayed.x) else displayed
         layout = layout.copy(parts = layout.parts + (part to stored))
     }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = Color(0xFF15171A)) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onClose) { Text("Cancel", color = AltPalette.WarmOffWhite) }
-                    Text("HUD layout", color = Color.White, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { layout = HudLayout() }) { Text("Reset", color = AltPalette.WarmOffWhite) }
-                    Button(onClick = { onSave(layout) }, shape = RoundedCornerShape(4.dp), colors = ButtonDefaults.buttonColors(containerColor = AltPalette.ChampagneGold, contentColor = AltPalette.SoftBlack)) { Text("Save") }
-                }
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF272B30)).padding(6.dp)) {
-                    val width = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-                    val height = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-                    for (part in HudPart.entries) {
-                        HudPiece(layout, part, mirrored) {
-                            Box(Modifier.border(1.dp, if (selected == part) Color.White else Color.Gray)
-                                .pointerInput(part, width, height) {
-                                    detectDragGestures(onDragStart = { selected = part }) { change, delta ->
-                                        change.consume()
-                                        val live = layout.placement(part, mirrored)
-                                        update(part, live.copy(x = (live.x + delta.x / width).coerceIn(0f, 1f),
-                                            y = (live.y + delta.y / height).coerceIn(0f, 1f)))
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val view = LocalView.current
+        SideEffect {
+            val window = (view.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                WindowCompat.getInsetsController(window, view).hide(WindowInsetsCompat.Type.statusBars())
+            }
+        }
+        Box(Modifier.fillMaxSize().background(AltPalette.SoftBlack)) {
+            WeaponLayer(
+                modifier = Modifier.fillMaxSize(),
+                loadout = loadout,
+                mirrored = mirrored,
+                reducedMotion = true,
+                volume = 0f,
+                haptics = false,
+                shot = 0L,
+                range = RangeScene(0f, 0f, false, -1_000L),
+            )
+            val overlay: @Composable BoxScope.(HudPart) -> Unit = { part ->
+                Box(
+                    Modifier.matchParentSize()
+                        .onGloballyPositioned { bounds[part] = it.boundsInRoot() }
+                        .then(if (showTools && selected == part) Modifier.border(1.dp, AltPalette.ChampagneGold) else Modifier)
+                        .clickable(role = Role.Button) { selected = part; showTools = true }
+                        .semantics { contentDescription = part.label }
+                        .pointerInput(part, viewport, mirrored) {
+                            detectDragGestures(onDragStart = { selected = part }) { change, delta ->
+                                change.consume()
+                                val live = layout.placement(part, mirrored)
+                                update(part, live.copy(
+                                    x = (live.x + delta.x / (viewport.width - size.width).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f),
+                                    y = (live.y + delta.y / (viewport.height - size.height).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f),
+                                ))
+                            }
+                        },
+                )
+            }
+            CompositionLocalProvider(LocalHudEditorOverlay provides overlay) {
+                val idleAim = remember { mutableFloatStateOf(0f) }
+                RoundHud(
+                    health = 100, ammo = settings.gun.spec.magazine, magazine = settings.gun.spec.magazine, fireIntervalMs = 100L,
+                    automatic = false, shotgunSpread = false, eliminations = 2, seconds = 75L,
+                    status = null, reloading = false, reticle = ReticleResult.NO_TARGET,
+                    protected = false, firingAllowed = true, hitEvent = 0L,
+                    mirrored = mirrored, sight = loadout.sight, aim = idleAim, aiming = false,
+                    canAim = true, onAim = {}, onFire = {}, onReload = {}, onMenu = {},
+                    grenade = { GrenadeButton(settings.grenade, 1, enabled = true, onThrow = {}) },
+                    hudLayout = layout, trainingHeader = if (mode == HudPreviewMode.MATCH) null else practiceHeader,
+                    onViewportSizeChanged = { viewport = it },
+                )
+            }
+            Box(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
+                if (showTools) {
+                    selected?.let { part ->
+                        val current = layout.placement(part, mirrored)
+                        val label = when {
+                            mode == HudPreviewMode.MATCH -> part.label
+                            part == HudPart.HEALTH -> "Back"
+                            part == HudPart.TIMER -> if (mode == HudPreviewMode.RANGE) "Drill" else "Mode"
+                            else -> part.label
+                        }
+                        Surface(
+                            Modifier.align(Alignment.TopCenter).padding(top = 52.dp)
+                                .widthIn(max = 440.dp).fillMaxWidth(0.74f),
+                            color = AltPalette.WarmCard,
+                            shape = TacticalActionShape,
+                        ) {
+                            Column(Modifier.padding(horizontal = 12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                                    TextButton(onClick = { selected = null }) { Text("Done") }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Size ${(current.scale * 100).roundToInt()}%")
+                                        Slider(current.scale, { update(part, current.copy(scale = it)) },
+                                            modifier = Modifier.semantics { contentDescription = "Size" },
+                                            valueRange = 0.75f..1.35f, colors = sliderColors)
                                     }
-                                }) {
-                                TextButton(onClick = { selected = part }) { Text(part.label, color = Color.White) }
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Opacity ${(current.opacity * 100).roundToInt()}%")
+                                        Slider(current.opacity, { update(part, current.copy(opacity = it)) },
+                                            modifier = Modifier.semantics { contentDescription = "Opacity" },
+                                            valueRange = 0.4f..1f, colors = sliderColors)
+                                    }
+                                }
                             }
                         }
                     }
-                }
-                Text(selected.label, color = Color.White)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Size", color = Color.White)
-                        Slider(current.scale, { update(selected, current.copy(scale = it)) }, valueRange = 0.75f..1.35f, colors = sliderColors)
+                    Surface(
+                        Modifier.align(Alignment.BottomCenter),
+                        color = AltPalette.WarmCard,
+                        shape = TacticalActionShape,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (overlap) Text("HUD elements overlap", color = AltPalette.ChampagneGold,
+                                style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp))
+                            Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = onClose) { Text("Cancel") }
+                                TextButton(onClick = { layout = HudLayout(); selected = null }) { Text("Reset") }
+                                TextButton(onClick = { showTools = false }) { Text("Preview") }
+                                Button(onClick = { onSave(layout) }, shape = TacticalActionShape, colors = primaryPillColors()) {
+                                    Text("Save")
+                                }
+                            }
+                        }
                     }
-                    Column(Modifier.weight(1f)) {
-                        Text("Opacity", color = Color.White)
-                        Slider(current.opacity, { update(selected, current.copy(opacity = it)) }, valueRange = 0.4f..1f, colors = sliderColors)
-                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { showTools = true },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        shape = TacticalActionShape,
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = AltPalette.WarmCard),
+                    ) { Text("Edit HUD") }
                 }
             }
         }
