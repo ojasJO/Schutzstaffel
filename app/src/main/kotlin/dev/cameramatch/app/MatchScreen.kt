@@ -96,7 +96,6 @@ internal fun MatchScreen(
     openSettings: () -> Unit,
     goHome: () -> Unit,
     onMusic: (MusicCue?) -> Unit = {},
-    onOpenMock: (() -> Unit)? = null,
 ) {
     val client = remember(activity) { MatchController(activity.applicationContext) }
     val settings = gameSettings(activity)
@@ -492,23 +491,6 @@ internal fun MatchScreen(
                                 title = if (online) "Internet play" else stringResource(R.string.play_together),
                                 centered = !online,
                                 onBack = goHome,
-                                trailingAction = if (BuildConfig.DEBUG && onOpenMock != null) {
-                                    {
-                                        OutlinedButton(
-                                            onClick = onOpenMock,
-                                            shape = RoundedCornerShape(6.dp),
-                                            border = BorderStroke(1.dp, AltPalette.WarmBorder),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = AltPalette.WarmCard.copy(alpha = 0.85f),
-                                                contentColor = AltPalette.SoftInkMuted,
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                            modifier = Modifier.heightIn(min = 34.dp),
-                                        ) {
-                                            Text("Mock flow", style = MaterialTheme.typography.labelMedium)
-                                        }
-                                    }
-                                } else null,
                             )
                         } else {
                             Row(

@@ -45,7 +45,6 @@ Because there are no 3D world positions in a real room, utilities work as **auth
 > **Note:** Authority-enforced unlimited reserve with reloads **already exists** in `GameReducer.kt`. Each gun has its own magazine, fire interval and reload time in `game-core/src/main/kotlin/dev/cameramatch/core/WeaponSpec.kt`.
 
 Remaining polish items:
-- **Practice / Mock parity:** The Range and Camera Practice already use each gun's magazine and reload time. Bring `MockMatchFlow` in line.
 - **Reticle reload ring:** Thin champagne-gold progress ring around the crosshair during the reload.
 - **Dry-fire feedback:** Crisp click + light haptic tick when tapping Fire while reloading or empty.
 - **Hitmarkers & damage vignette:** Quick X-flash + hitmarker tick on server-confirmed hits, directional muted-red vignette when taking damage.

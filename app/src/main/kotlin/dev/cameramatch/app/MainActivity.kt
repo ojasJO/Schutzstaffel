@@ -145,7 +145,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Route { Home, Local, Guide, Loadout, Range, Settings, CameraCheck, MockMatch }
+private enum class Route { Home, Local, Guide, Loadout, Range, Settings, CameraCheck }
 
 internal enum class CameraPermission { Request, Retry, Settings, Granted, Unavailable }
 
@@ -199,10 +199,6 @@ private fun GameShell(
             CameraDiagnostic(activity, goHome, goRange)
             return@Box
         }
-        if (BuildConfig.DEBUG && route == Route.MockMatch) {
-            MockMatchScreen(onExit = goHome)
-            return@Box
-        }
         if (route == Route.Local) {
             MatchScreen(
                 activity = activity,
@@ -212,7 +208,6 @@ private fun GameShell(
                 openSettings = openSettings,
                 goHome = goHome,
                 onMusic = { roomMusic = it },
-                onOpenMock = if (BuildConfig.DEBUG) ({ route = Route.MockMatch }) else null,
             )
             return@Box
         }
