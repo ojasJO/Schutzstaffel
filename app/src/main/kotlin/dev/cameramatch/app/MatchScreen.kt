@@ -799,46 +799,7 @@ internal fun MatchScreen(
                                                     color = inkMuted,
                                                 )
                                             }
-                                            val sortedPlayers = state.playersList.sortedByDescending { it.eliminations }
-                                            if (sortedPlayers.size > 3) {
-                                                val mid = (sortedPlayers.size + 1) / 2
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                                ) {
-                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                        for (entry in sortedPlayers.take(mid)) {
-                                                            val accuracy = if (entry.acceptedShots == 0) 0 else entry.confirmedHits * 100 / entry.acceptedShots
-                                                            Text(
-                                                                "P${entry.slot} · ${entry.eliminations}E · ${entry.deaths}D · $accuracy%",
-                                                                style = MaterialTheme.typography.bodySmall,
-                                                                color = inkMuted,
-                                                            )
-                                                        }
-                                                    }
-                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                        for (entry in sortedPlayers.drop(mid)) {
-                                                            val accuracy = if (entry.acceptedShots == 0) 0 else entry.confirmedHits * 100 / entry.acceptedShots
-                                                            Text(
-                                                                "P${entry.slot} · ${entry.eliminations}E · ${entry.deaths}D · $accuracy%",
-                                                                style = MaterialTheme.typography.bodySmall,
-                                                                color = inkMuted,
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            } else {
-                                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    for (entry in sortedPlayers) {
-                                                        val accuracy = if (entry.acceptedShots == 0) 0 else entry.confirmedHits * 100 / entry.acceptedShots
-                                                        Text(
-                                                            "Player ${entry.slot} · ${entry.eliminations} eliminations · ${entry.deaths} deaths · $accuracy% accuracy",
-                                                            style = MaterialTheme.typography.bodyMedium,
-                                                            color = inkMuted,
-                                                        )
-                                                    }
-                                                }
-                                            }
+                                            MatchResults(state.playersList, own?.slot)
                                         }
                                         RoomPhase.ROOM_PHASE_ABORTED, RoomPhase.ROOM_PHASE_CLOSED -> {
                                             Text("The room ended.", style = MaterialTheme.typography.titleLarge, color = ink)
