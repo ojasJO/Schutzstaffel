@@ -7,6 +7,8 @@ Planned ideas for Alt Reality, grounded in its existing architecture (on-device 
 ## Priority 1 — Post-Match & Party Flow
 
 ### Player Names & Post-Match Summary
+The results table now marks the local player and shows eliminations, deaths, hits, shots and accuracy. The winner or draw appears above the table. Display names, streaks, fastest elimination and damage totals remain open.
+
 - **Optional display names:** Ask each player to enter a short local display name in Lobby / Join (persisted in `GameSettings` or kept session-only). No account or cloud required; fall back to `Player 1`, `Player 2`, etc. if left blank.
 - **Protocol & privacy boundary:** Send only a bounded, sanitized display string (e.g., max 16–20 chars) on join — never frames, masks, tracks, or persistent identifiers.
 - **Summary screen:** Show each player's name alongside:

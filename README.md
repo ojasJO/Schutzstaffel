@@ -13,6 +13,8 @@ ALT REALITY is a first-person Android game for two people in the same room. Your
 - **Practice range** lets you try weapons and grenades in a 3D training bay. Switch to **Camera practice** to aim through your phone's camera.
 - **Settings** lets you move, resize, and fade individual HUD controls, adjust music separately, and view the credits.
 
+After a duel, find **You** in the results to compare eliminations, deaths, hits and shots fired. Accuracy counts gunfire only. A dash means you fired no shots. The host can tap **Rematch** to play again.
+
 Each life brings one grenade. It goes off after 1.5 seconds and only reaches an opponent the thrower's camera can still see, so hide when your phone beeps.
 
 Both phones need the same version. If they differ, the app says which one to update.
