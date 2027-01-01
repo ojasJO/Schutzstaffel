@@ -346,7 +346,7 @@ internal fun MatchScreen(
                     overlay = {
                         GrenadeLayer(
                             grenades.stage, smoke, if (flashed) flashStrength(own.flashedUntilMs, roundNow) else 0f,
-                            settings.mirrored, settings.reducedMotion,
+                            settings.mirrored, settings.reducedMotion, centerOnly = groupMode,
                         )
                     },
                 )

@@ -146,7 +146,7 @@ internal fun flashStrength(until: Long, now: Long): Float = ((until - now) / 1_4
 
 /** Grenades in the air, blasts, smoke and blindness. It lies over the camera, gun and crosshair, below the buttons. */
 @Composable
-internal fun GrenadeLayer(stage: GrenadeStage, smoke: Float, flash: Float, mirrored: Boolean, reducedMotion: Boolean) {
+internal fun GrenadeLayer(stage: GrenadeStage, smoke: Float, flash: Float, mirrored: Boolean, reducedMotion: Boolean, centerOnly: Boolean = false) {
     val blast = stage.blast
     val moving = stage.thrown != null || blast != null || smoke > 0f
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -160,7 +160,7 @@ internal fun GrenadeLayer(stage: GrenadeStage, smoke: Float, flash: Float, mirro
     if (!moving && flash <= 0f) return
     Canvas(Modifier.fillMaxSize()) {
         stage.thrown?.let { spec ->
-            if (spec != GrenadeSpec.SMOKE) blastCircle((now - stage.thrownAt) / GrenadeSpec.FUSE_MS.toFloat())
+            if (spec != GrenadeSpec.SMOKE) blastCircle((now - stage.thrownAt) / GrenadeSpec.FUSE_MS.toFloat(), centerOnly)
             if (picture != null && !reducedMotion) flight(picture, (now - stage.thrownAt) / FLIGHT_MS, mirrored)
         }
         if (smoke > 0f) smoke(smoke, if (reducedMotion) 0f else now % 600_000 / 1_000f)
@@ -174,8 +174,9 @@ private const val FLIGHT_MS = 620f
 private const val BLAST_MS = 750f
 
 /** Where the opponent must still be visible, with the fuse burning down around it. */
-private fun DrawScope.blastCircle(burnt: Float) {
-    val radius = size.minDimension * BLAST_VIEWPORT_RADIUS.toFloat()
+private fun DrawScope.blastCircle(burnt: Float, centerOnly: Boolean) {
+    val radius = if (centerOnly) 14.dp.toPx() else size.minDimension * BLAST_VIEWPORT_RADIUS.toFloat()
+    if (centerOnly) drawCircle(AltPalette.WarmOffWhite, radius = 2.dp.toPx())
     val corner = center - Offset(radius, radius)
     drawCircle(Color.Black.copy(alpha = 0.35f), radius, style = Stroke(4.dp.toPx()))
     drawCircle(AltPalette.WarmOffWhite.copy(alpha = 0.35f), radius, style = Stroke(1.5.dp.toPx()))

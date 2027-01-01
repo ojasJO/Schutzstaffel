@@ -304,6 +304,23 @@ class GameReducerTest {
     }
 
     @Test
+    fun grenadeUsesSmokeDensityAtBlastInsteadOfReportArrival() {
+        val room = activeDuel()
+        room.toss(1_000, GrenadeSpec.SMOKE)
+        room.toss(1_250, GrenadeSpec.FRAG, slot = 2)
+        room.tick(2_500)
+        assertTrue(room.report(3_000, Target(1, 1), slot = 2).reply!!.accepted)
+        assertEquals(40, room.player(1).hp)
+
+        val blocked = activeDuel()
+        blocked.toss(0, GrenadeSpec.SMOKE)
+        blocked.toss(3_500, GrenadeSpec.FRAG, slot = 2)
+        blocked.tick(5_000)
+        assertTrue(blocked.report(5_500, Target(1, 1), slot = 2).reply!!.accepted)
+        assertEquals(100, blocked.player(1).hp)
+    }
+
+    @Test
     fun aPauseHoldsTheFuseTheFlashAndTheSmoke() {
         val room = activeDuel()
         room.toss(0, GrenadeSpec.SMOKE)

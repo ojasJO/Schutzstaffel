@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
+import kotlin.math.abs
 
 internal enum class HudPart(val label: String, val x: Float, val y: Float, val mirrored: Boolean = false) {
     HEALTH("Health", 0f, 0f),
@@ -37,8 +39,27 @@ internal data class HudPlacement(val x: Float, val y: Float, val scale: Float = 
 
 internal data class HudLayout(val parts: Map<HudPart, HudPlacement> = emptyMap()) {
     fun placement(part: HudPart, mirrored: Boolean): HudPlacement {
-        val value = parts[part] ?: HudPlacement(part.x, part.y)
+        val value = parts[part] ?: if (part == HudPart.GRENADE) {
+            grenadeDefault(mirrored)
+        } else HudPlacement(part.x, part.y)
         return if (part.mirrored && mirrored) value.copy(x = 1 - value.x) else value
+    }
+
+    private fun grenadeDefault(mirrored: Boolean): HudPlacement {
+        val occupied = HudPart.entries.filter { it != HudPart.GRENADE }.map { placement(it, mirrored) }
+        val edge = if (mirrored) 0f else 1f
+        val candidates = listOf(
+            edge to 0.5f, edge to 0.28f, edge to 0.72f,
+            (1f - edge) to 0.40f, (1f - edge) to 0.18f,
+            0.25f to 1f, 0.5f to 1f, 0.75f to 1f,
+        )
+        fun clearance(candidate: Pair<Float, Float>) = occupied.minOf { other ->
+            maxOf(abs(candidate.first - other.x) * 2f, abs(candidate.second - other.y)) /
+                maxOf(1f, other.scale)
+        }
+        val (x, y) = candidates.firstOrNull { clearance(it) >= 0.30f }
+            ?: candidates.maxBy(::clearance)
+        return HudPlacement(if (mirrored) 1f - x else x, y)
     }
 
     fun encode() = parts.entries.joinToString(";") { (part, p) ->
@@ -61,7 +82,8 @@ internal data class HudLayout(val parts: Map<HudPart, HudPlacement> = emptyMap()
 internal fun BoxScope.HudPiece(layout: HudLayout, part: HudPart, mirrored: Boolean, content: @Composable () -> Unit) {
     val placement = layout.placement(part, mirrored)
     val density = LocalDensity.current
-    Box(Modifier.align(placement.alignment()).alpha(placement.opacity)) {
+    val order = if (part == HudPart.GRENADE && part !in layout.parts) -1f else 0f
+    Box(Modifier.align(placement.alignment()).alpha(placement.opacity).zIndex(order)) {
         CompositionLocalProvider(LocalDensity provides Density(density.density * placement.scale, density.fontScale), content = content)
     }
 }

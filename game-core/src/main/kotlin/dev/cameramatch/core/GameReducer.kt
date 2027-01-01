@@ -288,7 +288,7 @@ object GameReducer {
             val live = player.grenade?.takeIf { it.spec != GrenadeSpec.SMOKE } ?: return reject(Reason.NO_GRENADE, player)
             if (now < live.explodesAt - EARLY_REPORT_MS) return reject(Reason.TOO_EARLY, player)
             var thrower = player.copy(grenade = null)
-            val target = eligibleTarget(player, command.target, now)
+            val target = eligibleTarget(player, command.target, live.explodesAt)
             if (target != null) when (live.spec) {
                 GrenadeSpec.FRAG -> thrower = hurt(thrower, target, live.spec.damage, now, live.spec)
                 GrenadeSpec.FLASH -> update(target.copy(flashedUntil = now + live.spec.effectMs))
@@ -298,8 +298,8 @@ object GameReducer {
             return accept(thrower)
         }
 
-        private fun eligibleTarget(shooter: PlayerState, claimed: Target?, now: Long): PlayerState? {
-            if (claimed == null || state.smokeUntil?.let { GrenadeSpec.smokeDensity(it, now) == 1f } == true) return null
+        private fun eligibleTarget(shooter: PlayerState, claimed: Target?, smokeCheckAt: Long): PlayerState? {
+            if (claimed == null || state.smokeUntil?.let { GrenadeSpec.smokeDensity(it, smokeCheckAt) == 1f } == true) return null
             val target = state.players[claimed.slot] ?: return null
             if (target.slot == shooter.slot || !target.connected || target.departed || target.hp == 0 ||
                 target.lifeId != claimed.lifeId || target.protectedUntil != null) return null

@@ -12,6 +12,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -130,7 +132,7 @@ internal fun LoadoutControls(
             Modifier.fillMaxWidth()
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to StageBlack.copy(alpha = 0.92f), 1f to StageBlack)),
         ) {
-            Row(Modifier.selectableGroup().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (entry in Part.entries) {
                     PartTab(entry.title, entry == part) { chosenPart = entry }
                 }
