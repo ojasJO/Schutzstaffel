@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +30,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.foundation.text.BasicTextField
@@ -93,7 +96,6 @@ internal fun MatchScreen(
     openSettings: () -> Unit,
     goHome: () -> Unit,
     onMusic: (MusicCue?) -> Unit = {},
-    onOpenMock: (() -> Unit)? = null,
 ) {
     val client = remember(activity) { MatchController(activity.applicationContext) }
     val settings = gameSettings(activity)
@@ -102,6 +104,8 @@ internal fun MatchScreen(
     var foreground by remember { mutableStateOf(true) }
     var scanning by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var quickSettings by remember { mutableStateOf(false) }
+    if (quickSettings) QuickGameplaySettings(activity) { quickSettings = false }
     var modelFailure by remember { mutableStateOf<String?>(null) }
     var cameraSession by remember { mutableStateOf<CameraSession?>(null) }
     var lastAnalysis by remember { mutableStateOf<MatchAnalysis?>(null) }
@@ -240,7 +244,7 @@ internal fun MatchScreen(
             if (round && own != null) {
                 val authorityNow = client.authorityTime(now)
                 val lastFresh = lastFreshMs != Long.MIN_VALUE && now - lastFreshMs <= 700
-                val firingAllowed = foreground && focused && generation != null && client.connected && phase == RoomPhase.ROOM_PHASE_ACTIVE &&
+                val firingAllowed = !menu && !quickSettings && foreground && focused && generation != null && client.connected && phase == RoomPhase.ROOM_PHASE_ACTIVE &&
                     !state.hasPausedAtMs() && own.health > 0 && lastFresh && !menu && modelFailure == null
                 val opponent = if (groupMode && current != null && generation != null) {
                     client.attributeGroupTarget(current, checkNotNull(center), evalNanos, checkNotNull(generation), maxFrameAge)
@@ -270,7 +274,7 @@ internal fun MatchScreen(
                 val grenades = matchGrenades(client, frames, activity, settings, own, cameraSession, groupMode, roundNow)
                 val smoke = if (state.hasSmokeUntilMs()) GrenadeSpec.smokeDensity(state.smokeUntilMs, roundNow) else 0f
                 val flashed = own.hasFlashedUntilMs() && own.flashedUntilMs > roundNow
-                val hitEvent = if (client.damageEvent?.shooterSlot == own.slot) client.hitEventId else 0L
+                val hitEvent = client.outgoingHit?.first ?: 0L
                 val spec = own.spec
                 val reloading = own.hasReloadUntilMs() && own.reloadUntilMs > authorityNow
                 val canAim = showCamera && client.connected && !state.hasPausedAtMs() && own.health > 0 && !reloading && !menu && !flashed
@@ -289,6 +293,7 @@ internal fun MatchScreen(
                         strongHaptics = settings.strongHaptics,
                         shot = client.attemptedShot,
                         hit = hitEvent,
+                        hitSound = settings.hitSound,
                         damage = if (client.damageEvent?.targetSlot == own.slot) client.hitEventId else 0L,
                         reloadEnd = if (reloading) now + (own.reloadUntilMs - authorityNow) else 0L,
                         reloadDurationMs = spec.reloadStepMs,
@@ -305,6 +310,8 @@ internal fun MatchScreen(
                     shotgunSpread = !groupMode && spec.effect == WeaponEffect.SPREAD,
                     eliminations = own.eliminations,
                     seconds = ((state.endsAtMs - authorityNow + 999) / 1000).coerceAtLeast(0),
+                    statusAtCenter = client.disconnected || state.hasPausedAtMs() || own.health == 0 ||
+                        phase == RoomPhase.ROOM_PHASE_COUNTDOWN,
                     status = when {
                         client.disconnected -> client.status
                         state.hasPausedAtMs() -> "Match paused while a player reconnects"
@@ -325,6 +332,8 @@ internal fun MatchScreen(
                     protected = protected,
                     firingAllowed = firingAllowed && !flashed && (!reloading || (spec.loadsSingleRounds && client.displayAmmo > 0)),
                     hitEvent = hitEvent,
+                    hitDamage = if (hitEvent > 0) client.damageEvent?.damage ?: 0 else 0,
+                    eliminated = client.outgoingHit?.second == true,
                     mirrored = settings.mirrored,
                     sight = loadout.sight,
                     aim = aim,
@@ -357,7 +366,12 @@ internal fun MatchScreen(
                     textContentColor = Color(0xFFC9C1B4),
                     shape = RoundedCornerShape(22.dp),
                     title = { Text("Match menu", style = MaterialTheme.typography.headlineSmall) },
-                    text = { Text("Other players in the room can keep playing while you return home.") },
+                    text = {
+                        Column {
+                            Text("The match continues while this menu is open.")
+                            TextButton(onClick = { menu = false; quickSettings = true }) { Text("Game settings") }
+                        }
+                    },
                     confirmButton = {
                         Button(
                             onClick = { menu = false },
@@ -477,23 +491,6 @@ internal fun MatchScreen(
                                 title = if (online) "Internet play" else stringResource(R.string.play_together),
                                 centered = !online,
                                 onBack = goHome,
-                                trailingAction = if (BuildConfig.DEBUG && onOpenMock != null) {
-                                    {
-                                        OutlinedButton(
-                                            onClick = onOpenMock,
-                                            shape = RoundedCornerShape(6.dp),
-                                            border = BorderStroke(1.dp, AltPalette.WarmBorder),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = AltPalette.WarmCard.copy(alpha = 0.85f),
-                                                contentColor = AltPalette.SoftInkMuted,
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                            modifier = Modifier.heightIn(min = 34.dp),
-                                        ) {
-                                            Text("Mock flow", style = MaterialTheme.typography.labelMedium)
-                                        }
-                                    }
-                                } else null,
                             )
                         } else {
                             Row(
@@ -1554,11 +1551,14 @@ internal fun RoundHud(
     eliminations: Int,
     seconds: Long,
     status: String?,
+    statusAtCenter: Boolean = false,
     reloading: Boolean,
     reticle: ReticleResult,
     protected: Boolean,
     firingAllowed: Boolean,
     hitEvent: Long,
+    hitDamage: Int = 0,
+    eliminated: Boolean = false,
     mirrored: Boolean,
     sight: Sight,
     aim: State<Float>,
@@ -1575,9 +1575,10 @@ internal fun RoundHud(
     trainingHeader: (@Composable BoxScope.() -> Unit)? = null,
     grenade: (@Composable () -> Unit)? = null,
     overlay: @Composable () -> Unit = {},
+    onViewportSizeChanged: ((IntSize) -> Unit)? = null,
 ) {
     var held by remember { mutableStateOf(false) }
-    var confirmed by remember { mutableStateOf(false) }
+    var marker by remember { mutableStateOf<HitMarker?>(null) }
     var shownHit by remember { mutableLongStateOf(hitEvent) }
     var reloadProgress by remember { mutableFloatStateOf(0f) }
     val deadline by rememberUpdatedState(reloadDeadlineMs)
@@ -1598,20 +1599,19 @@ internal fun RoundHud(
         }
     }
     LaunchedEffect(hitEvent) {
-        confirmed = false
-        val newHit = hitEvent > shownHit
-        shownHit = hitEvent
-        if (newHit) {
-            confirmed = true
-            delay(180)
-            confirmed = false
+        if (hitEvent > shownHit) {
+            shownHit = hitEvent
+            marker = if (eliminated) HitMarker.ELIMINATION else HitMarker.HIT
+            delay(if (eliminated) 390L else 140L)
         }
+        marker = null
     }
     Box(Modifier.fillMaxSize()) {
-        AimPicture(sight, aim, shotgunSpread, reticle == ReticleResult.VISIBLE_PERSON, protected, confirmed)
+        AimPicture(sight, aim, shotgunSpread, reticle == ReticleResult.VISIBLE_PERSON, protected, marker)
         overlay()
 
-        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(14.dp)) {
+        val viewport = Modifier.fillMaxSize().safeDrawingPadding().padding(14.dp)
+        Box(if (onViewportSizeChanged == null) viewport else viewport.onSizeChanged(onViewportSizeChanged)) {
             if (trainingHeader != null) {
                 trainingHeader()
             } else {
@@ -1665,16 +1665,12 @@ internal fun RoundHud(
                         }
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(hudTouchSize(48.dp))
+                                .clickable(onClick = onMenu, role = Role.Button)
+                                .semantics { contentDescription = "Match menu" }
+                                .padding(6.dp)
                                 .clip(RoundedCornerShape(9.dp))
-                                .background(AltPalette.HudSurface.copy(alpha = 0.55f))
-                                .border(1.dp, AltPalette.HudBorderSubtle.copy(alpha = 0.25f), RoundedCornerShape(9.dp))
-                                .semantics {
-                                    role = Role.Button
-                                    contentDescription = "Match menu"
-                                    onClick { onMenu(); true }
-                                }
-                                .pointerInput(Unit) { detectTapGestures { onMenu() } },
+                                .background(AltPalette.HudSurface.copy(alpha = 0.55f)),
                             contentAlignment = Alignment.Center,
                         ) {
                             MenuLinesIcon(color = AltPalette.WarmOffWhite.copy(alpha = 0.85f), size = 15.dp)
@@ -1685,51 +1681,54 @@ internal fun RoundHud(
             }
 
             // Transient status pill
-            status?.let {
-                HudPill(
-                    modifier = Modifier.align(Alignment.Center).offset(y = 52.dp),
-                    strong = true,
-                    accentBorder = true,
-                ) {
-                    Text(it, style = MaterialTheme.typography.labelMedium, color = AltPalette.WarmOffWhite)
+            if (marker == HitMarker.ELIMINATION) {
+                OutlinedHudText(
+                    "ELIMINATED", style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.align(Alignment.Center).offset(y = (-42).dp),
+                )
+            }
+            if (marker != null && hitDamage > 0) {
+                OutlinedHudText(
+                    "$hitDamage", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    modifier = Modifier.align(Alignment.Center).offset(x = 32.dp, y = (-26).dp),
+                )
+            }
+            status?.let { message ->
+                if (statusAtCenter) {
+                    HudPill(
+                        modifier = Modifier.align(Alignment.Center).offset(y = 52.dp),
+                        strong = true,
+                        accentBorder = true,
+                    ) {
+                        Text(message, style = MaterialTheme.typography.labelMedium, color = AltPalette.WarmOffWhite)
+                    }
+                } else {
+                    OutlinedHudText(
+                        message,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 54.dp),
+                    )
                 }
             }
 
             HudPiece(hudLayout, HudPart.AMMO, mirrored) {
-                // Bottom-left (or right if mirrored): Ammo pill with subtle progress bar
-                HudPill(
-                    padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                Column(
+                    Modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.26f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Text(
-                            "$ammo",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum", fontFamily = TacticalHeadingFont),
-                            color = AltPalette.WarmOffWhite,
-                        )
-                        Box(
-                            Modifier
-                                .width(66.dp)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(AltPalette.WarmOffWhite.copy(alpha = 0.22f))
-                        ) {
-                            val fraction = (ammo / magazine.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-                            if (!reloading || reloadProgress > 0f) {
-                                Box(
-                                    Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth(if (reloading) reloadProgress else fraction)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(if (ammo == 0) AltPalette.MutedRedDark else AltPalette.WarmOffWhite)
-                                )
-                            }
+                    Text(
+                        "$ammo / $magazine",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum", fontFamily = TacticalHeadingFont),
+                        color = if (ammo == 0) Color(0xFFFF716A) else AltPalette.WarmOffWhite,
+                    )
+                    if (reloading) {
+                        Box(Modifier.width(48.dp).height(2.dp).background(Color.White.copy(alpha = 0.22f))) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(reloadProgress).background(Color.White))
                         }
                     }
-            }
-
+                }
             }
 
             HudPiece(hudLayout, HudPart.AIM, mirrored) { AimButton(sight, aiming, canAim, onClick = onAim) }
@@ -1738,10 +1737,7 @@ internal fun RoundHud(
             HudPiece(hudLayout, HudPart.RELOAD, mirrored) {
                 Box(
                     modifier = Modifier
-                        .size(54.dp)
-                        .clip(TacticalActionShape)
-                        .background(AltPalette.HudSurface.copy(alpha = if (reloadEnabled) 0.78f else 0.42f))
-                        .border(1.dp, if (reloadEnabled) AltPalette.HudBorderSubtle else Color.Transparent, TacticalActionShape)
+                        .size(hudTouchSize(54.dp))
                         .semantics {
                             role = Role.Button
                             contentDescription = "Reload"
@@ -1752,33 +1748,30 @@ internal fun RoundHud(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    ReloadLineIcon(
-                        color = AltPalette.WarmOffWhite.copy(alpha = if (reloadEnabled) 1f else 0.4f),
-                        size = 22.dp,
-                    )
+                    Box(
+                        Modifier.size(54.dp).background(
+                            Color.Black.copy(alpha = if (reloadEnabled) 0.30f else 0.17f), CircleShape,
+                        ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        HudMagazineIcon(
+                            color = AltPalette.WarmOffWhite.copy(alpha = if (reloadEnabled) 1f else 0.4f),
+                            size = 28.dp,
+                        )
+                    }
                 }
-
             }
             HudPiece(hudLayout, HudPart.FIRE, mirrored) {
                 Box(
                     modifier = Modifier
                         .size(82.dp)
-                        .clip(TacticalActionShape)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
                         .background(
                             when {
-                                !firingAllowed -> AltPalette.HudSurface.copy(alpha = 0.42f)
-                                held -> AltPalette.MutedRedDark.copy(alpha = 0.68f)
-                                else -> AltPalette.HudSurfaceStrong
+                                !firingAllowed -> Color.Black.copy(alpha = 0.17f)
+                                held -> AltPalette.ChampagneGold.copy(alpha = 0.32f)
+                                else -> Color.Black.copy(alpha = 0.32f)
                             }
-                        )
-                        .border(
-                            width = 1.6.dp,
-                            color = when {
-                                !firingAllowed -> AltPalette.WarmOffWhite.copy(alpha = 0.16f)
-                                held -> AltPalette.MutedRedDark
-                                else -> AltPalette.WarmOffWhite
-                            },
-                            shape = TacticalActionShape,
                         )
                         .semantics {
                             role = Role.Button
@@ -1794,9 +1787,9 @@ internal fun RoundHud(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    BulletIcon(
+                    HudCartridgeIcon(
                         color = AltPalette.WarmOffWhite.copy(alpha = if (firingAllowed) 1f else 0.35f),
-                        size = 34.dp,
+                        size = 46.dp,
                     )
                 }
             }

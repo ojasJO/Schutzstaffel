@@ -4,12 +4,15 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 @Composable
 internal fun CreditsSequence(
@@ -45,7 +49,8 @@ internal fun CreditsSequence(
     onToggleMusic: () -> Unit,
 ) {
     val reducedMotion = gameSettings(context).reducedMotion
-    var paused by rememberSaveable { mutableStateOf(false) }
+    var playbackOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val playing = playbackOverride ?: !reducedMotion
     var showNotices by rememberSaveable { mutableStateOf(false) }
     val roll = rememberScrollState()
     val notices = rememberScrollState()
@@ -63,9 +68,9 @@ internal fun CreditsSequence(
     SideEffect { onMusic(if (music && !showNotices) MusicCue.CREDITS else null) }
 
     BackHandler(showNotices) { showNotices = false }
-    LaunchedEffect(paused, reducedMotion, showNotices, speed, foreground) {
-        if (paused || reducedMotion || showNotices || !foreground) return@LaunchedEffect
-        if (roll.value == 0) delay(1700)
+    LaunchedEffect(playing, showNotices, speed, foreground) {
+        if (!playing || showNotices || !foreground) return@LaunchedEffect
+        snapshotFlow { roll.maxValue }.first { it < Int.MAX_VALUE }
         var previous = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
@@ -96,7 +101,7 @@ internal fun CreditsSequence(
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                     if (split) {
                         Box(Modifier.fillMaxHeight().weight(0.95f), contentAlignment = Alignment.Center) {
-                            CreditsContours(!reducedMotion && !paused && foreground, Modifier.fillMaxSize())
+                            CreditsContours(!reducedMotion && playing && foreground, Modifier.fillMaxSize())
                             CreditsWordmark()
                         }
                         Canvas(Modifier.fillMaxHeight(0.84f).width(1.dp)) {
@@ -143,23 +148,47 @@ internal fun CreditsSequence(
                     }
                 }
             }
-            Row(
-                Modifier.padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-            ) {
-                if (!reducedMotion && !finished) {
-                    OutlinedButton(onClick = { paused = !paused }, shape = TacticalActionShape) {
-                        Text(if (paused) "Resume" else "Pause")
+            Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
+                HorizontalDivider(color = AltPalette.WarmBorder)
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CreditsAction(
+                        label = if (playing) "Pause" else "Play",
+                        selected = playing,
+                        enabled = !finished,
+                        onClick = { playbackOverride = !playing },
+                    )
+                    CreditsAction(if (music) "Music on" else "Music off", music, onClick = onToggleMusic)
+                    Spacer(Modifier.weight(1f))
+                    CreditsAction("Acknowledgements & licences", onClick = { showNotices = true })
                     }
                 }
-                OutlinedButton(onClick = onToggleMusic, shape = TacticalActionShape) {
-                    Text(if (music) "Music on" else "Music off")
-                }
-                OutlinedButton(onClick = { showNotices = true }, shape = TacticalActionShape) {
-                    Text("Acknowledgements & licences")
-                }
-            }
         }
+    }
+}
+
+@Composable
+private fun CreditsAction(
+    label: String,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = TacticalActionShape,
+        border = BorderStroke(1.dp, if (selected) AltPalette.HudBorder else AltPalette.WarmBorder),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (selected) AltPalette.ChampagneGold.copy(alpha = 0.08f) else Color.Transparent,
+            contentColor = if (selected) AltPalette.ChampagneGold else AltPalette.WarmOffWhite,
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(label, textAlign = TextAlign.Center, fontSize = 12.sp)
     }
 }
 

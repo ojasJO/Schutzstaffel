@@ -7,7 +7,6 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,11 +50,14 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
     val rounds = remember { DelayedShots<dev.cameramatch.core.WeaponSpec>() }
     var waiting by remember { mutableIntStateOf(0) }
     var shot by remember { mutableLongStateOf(0L) }
+    var hitDamage by remember { mutableIntStateOf(0) }
     var hit by remember { mutableLongStateOf(0L) }
     var judged by remember { mutableIntStateOf(0) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var wantsAim by remember { mutableStateOf(false) }
     val settings = gameSettings(activity)
+    var quickSettings by remember { mutableStateOf(false) }
+    if (quickSettings) QuickGameplaySettings(activity, HudPreviewMode.CAMERA) { quickSettings = false }
     val chooseGun = rememberChooseTrainingGun(activity, settings)
     val gun = rememberPracticeGun(settings.gun)
     val spec = gun.spec
@@ -108,8 +110,8 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
             val at = SystemClock.elapsedRealtimeNanos()
             rounds.next(at) { firedAt, generation -> frames.match(firedAt, generation, at) }?.let {
                 val found = assessShot(it.frame, it.generation, it.shot.effect == WeaponEffect.SPREAD) == ReticleResult.VISIBLE_PERSON
-                if (found) hit++
-                feedback = if (found) "Hit  −${it.shot.damage}" else "Miss"
+                if (found) { hitDamage = it.shot.damage; hit++ }
+                feedback = if (found) null else "Miss"
                 judged++
             }
             waiting = rounds.size
@@ -146,6 +148,7 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
                     strongHaptics = settings.strongHaptics,
                     shot = shot,
                     hit = hit,
+                    hitSound = settings.hitSound,
                     reloadEnd = gun.reloadEnd,
                     reloadDurationMs = spec.reloadStepMs,
                     aiming = aiming,
@@ -182,8 +185,9 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
                 reloading = gun.reloading,
                 reticle = live,
                 protected = false,
-                firingAllowed = ready && gun.canFire,
+                firingAllowed = !quickSettings && ready && gun.canFire,
                 hitEvent = hit,
+                hitDamage = hitDamage,
                 mirrored = settings.mirrored,
                 sight = sight,
                 aim = aim,
@@ -204,11 +208,8 @@ internal fun CameraDiagnostic(activity: ComponentActivity, onBack: () -> Unit, o
                 reloadDurationMs = spec.reloadStepMs,
                 reloadEnabled = ready && gun.canReload,
                 trainingHeader = {
-                    TrainingHudHeader(settings, onBack, onRange, cameraMode = true, choose = chooseGun) {
-                        HudPill(padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)) {
-                            Text("Camera practice", color = AltPalette.WarmOffWhite,
-                                style = MaterialTheme.typography.labelLarge)
-                        }
+                    TrainingHudHeader(settings, onBack, onRange, cameraMode = true, choose = chooseGun, onSettings = { quickSettings = true }) {
+                        OutlinedHudText("Camera practice", style = MaterialTheme.typography.labelMedium)
                     }
                 },
             )

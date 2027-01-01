@@ -180,11 +180,30 @@ def plain(image, box):
     image[top:bottom, left:right] = before + (after - before) * t
 
 
-def textured(model, out, cells, marks=()):
+def refine_rifle_material(color, normal, surface):
+    """Make the baked steel, stock and matte parts read distinctly under the studio light."""
+    metal = np.clip((surface[..., 2] - .09) / .52, 0, 1)
+    metal = metal * metal * (3 - 2 * metal)
+    warm = np.clip((color[..., 0] - color[..., 2] - .025) / .10, 0, 1)
+    roughness = surface[..., 1]
+    matte = .46 + .24 * roughness + .07 * (1 - warm)
+    steel = .19 + .30 * roughness
+    surface[..., 0] = .13 + .87 * surface[..., 0] ** 1.12
+    surface[..., 1] = matte * (1 - metal) + steel * metal
+    surface[..., 2] = np.clip(.02 + .90 * metal, 0, 1)
+    # Preserve the direction of the authored tangent-space normals, especially on the matte grips.
+    detail = normal * 2 - 1
+    detail[..., :2] *= (1.18 - .08 * metal)[..., None]
+    normal[:] = detail / np.maximum(np.linalg.norm(detail, axis=2, keepdims=True), 1e-6) / 2 + .5
+
+
+def textured(model, out, cells, marks=(), rifle=False):
     color, normal, surface, place = sheet(model, cells)
     for box in marks:
         for image in (color, normal, surface):
             plain(image, box)
+    if rifle:
+        refine_rifle_material(color, normal, surface)
     material = out.material(name='Paint', normalTexture=out.texture(jpeg(normal, 90)),
                             occlusionTexture=(packed := out.texture(jpeg(surface, 85))),
                             pbrMetallicRoughness=dict(baseColorTexture=out.texture(jpeg(color)),
@@ -194,7 +213,7 @@ def textured(model, out, cells, marks=()):
 
 def build(name, gun, folder):
     model, out = Model(folder / f'models/{gun["source"]}.glb'), Writer()
-    place, painted = textured(model, out, gun['cells'], gun.get('marks', ()))
+    place, painted = textured(model, out, gun['cells'], gun.get('marks', ()), rifle=name == 'rifle')
     drawn = [n['name'] for i, n in enumerate(model.doc['nodes']) if 'mesh' in n and i in model.world]
     parts = {**gun['parts'], **({'Irons': gun['irons']} if gun['irons'] else {})}
     parts = {'Body': [n for n in drawn if not any(n in p for p in parts.values())], **parts}

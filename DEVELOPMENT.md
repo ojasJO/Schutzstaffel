@@ -13,6 +13,16 @@ Checked on an Android 15 emulator against a scripted opponent. A frag took 60 he
 .\gradlew.bat :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :camera:testDebugUnitTest :vision:testDebugUnitTest :presentation:testDebugUnitTest :lan:testDebugUnitTest :app:assembleRelease
 ```
 
+## Rifle materials and hit feedback
+
+The rifle is the material pilot. Its existing normal and packed occlusion, roughness and metallic maps distinguish steel from painted and matte surfaces. Home uses a more neutral key light and the Range uses a softer weapon key. The camera-match light keeps its original settings.
+
+The Training Bay now bakes overhead light pools and darker seams into the room mesh. The drone settles when downed, recoils on impact and hovers while idle. A bounded set of short sparks and dust effects distinguishes confirmed hits from known floor strikes. Reduced Motion keeps a stationary impact fade and direct target pose changes.
+
+Range, camera practice and LAN use the same hit marker. LAN confirmation comes from a fresh authority damage event for the local shooter. Eliminations display an extended marker and label. Gameplay settings can mute the confirmation sound independently. The Range shows short sparks anchored to the virtual target and small impact effects on the central floor tiles. Floor effects stay within the known surface bounds.
+
+Per-device visual and performance checks are pending. The Range room currently uses baked unlit shading, so screen-space ambient occlusion is deferred until a lit scene can be profiled. Real furniture occlusion needs camera-aligned depth or geometry.
+
 ## Range controls and combat feedback
 
 The shotgun inserts one shell every 520 ms in practice and the shared room authority. An accepted shot interrupts a reload when a shell is loaded. The HUD keeps the ammunition count visible during reloads. The Range starts with a stationary target and offers a moving-target toggle and session reset. Shotgun and sniper firing cue sequences use the existing pump and bolt samples. The SMG recovers between shots with a shorter firing animation. Camera practice and multiplayer use the same HUD and provide a short tracking-recovery hint. Duel rematches can reuse a saved scan after player confirmation. Group calibration rules still apply.

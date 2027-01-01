@@ -92,6 +92,8 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         private set
     var damageEvent: Damage? by mutableStateOf(null)
         private set
+    var outgoingHit by mutableStateOf<Pair<Long, Boolean>?>(null)
+        private set
     var hitEventId by mutableStateOf(0L)
         private set
     var aborted by mutableStateOf<Aborted?>(null)
@@ -251,6 +253,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
                 aborted = null
                 damageEvent = null
                 hitEventId = 0L
+                outgoingHit = null
                 admission = null
                 groupGallery.clear()
                 groupCalibration = null
@@ -281,6 +284,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
                 val fresh = message.snapshot
                 val previous = snapshot
                 if (previous != null && fresh.revision < previous.revision) return@main
+                if (previous == null) hitEventId = fresh.lastEvent
                 if (previous?.matchId != fresh.matchId || resetSequenceOnSnapshot) {
                     resetSequenceOnSnapshot = false
                     nextSequence = fresh.lastProcessedSequence
@@ -290,6 +294,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
                     if (previous?.matchId != fresh.matchId) {
                         endReport = null
                         aborted = null
+                        outgoingHit = null
                     }
                 } else {
                     nextSequence = maxOf(nextSequence, fresh.lastProcessedSequence)
@@ -315,9 +320,12 @@ internal class MatchController(private val context: Context) : AutoCloseable {
             }
             ServerEnvelope.BodyCase.EVENT -> {
                 val event = message.event
-                if (event.hasDamage() && event.eventId > hitEventId) {
+                if (event.hasDamage() && event.matchId == snapshot?.matchId && event.eventId > hitEventId) {
                     damageEvent = event.damage
                     hitEventId = event.eventId
+                    if (event.damage.shooterSlot == welcome?.slot) {
+                        outgoingHit = event.eventId to (event.damage.health == 0)
+                    }
                 }
             }
             ServerEnvelope.BodyCase.PONG -> {

@@ -36,6 +36,7 @@ fun WeaponLayer(
     haptics: Boolean,
     shot: Long,
     hit: Long = 0,
+    hitSound: Boolean = true,
     damage: Long = 0,
     reloadEnd: Long = 0,
     alive: Boolean = true,
@@ -46,6 +47,8 @@ fun WeaponLayer(
     strongHaptics: Boolean = false,
     rendering: Boolean = true,
     homeShowcase: Boolean = false,
+    prepareAudio: Boolean = true,
+    onFirstFrame: ((Boolean) -> Unit)? = null,
 ) {
     val gun = loadout.gun
     val context = LocalContext.current
@@ -67,7 +70,7 @@ fun WeaponLayer(
             }
         }
     }
-    DisposableEffect(context, gun, loadout.fireSound) {
+    if (prepareAudio) DisposableEffect(context, gun, loadout.fireSound) {
         val audio = Audio(context.applicationContext, gun, loadout.fireSound)
         playback.audio = audio
         audio.play(gun.draw, currentVolume)
@@ -85,7 +88,7 @@ fun WeaponLayer(
                     Cue.DAMAGE -> R.raw.impact
                     Cue.DRAW -> gun.draw
                 },
-                volume,
+                if (cue == Cue.HIT) volume * if (hitSound) 0.45f else 0f else volume,
             )
             if (haptics) {
                 val feedback = when (cue) {
@@ -108,9 +111,10 @@ fun WeaponLayer(
         }
     }
     AndroidView(
-        factory = { Projector(it, showcase != null, range != null) },
+        factory = { Projector(it, showcase != null, range != null).also { view -> view.loadout = loadout } },
         modifier = modifier,
         update = { projector ->
+            projector.onFirstFrame = onFirstFrame
             projector.visibility = if (alive) View.VISIBLE else View.INVISIBLE
             projector.loadout = loadout
             projector.active = alive && rendering

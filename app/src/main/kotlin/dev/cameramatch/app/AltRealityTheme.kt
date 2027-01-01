@@ -15,6 +15,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -32,7 +33,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -457,3 +461,57 @@ internal val TacticalActionShape = androidx.compose.foundation.shape.CutCornerSh
 internal val TacticalHeadingFont = androidx.compose.ui.text.font.FontFamily(
     android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL),
 )
+
+@Composable
+internal fun HudCartridgeIcon(color: Color, size: Dp) {
+    Canvas(Modifier.size(size)) {
+        val u = this.size.width / 24f
+        val tip = Path().apply {
+            moveTo(12 * u, 1 * u)
+            quadraticTo(14 * u, 3 * u, 14 * u, 8 * u)
+            lineTo(10 * u, 8 * u)
+            quadraticTo(10 * u, 3 * u, 12 * u, 1 * u)
+            close()
+        }
+        rotate(30f) {
+            drawPath(tip, color)
+            drawRect(color, Offset(9 * u, 9 * u), Size(6 * u, 11 * u))
+            drawRect(color, Offset(9 * u, 21 * u), Size(6 * u, 1.5f * u))
+        }
+    }
+}
+
+@Composable
+internal fun HudMagazineIcon(color: Color, size: Dp) {
+    Canvas(Modifier.size(size)) {
+        val u = this.size.width / 24f
+        val body = Path().apply {
+            moveTo(9 * u, 2 * u)
+            lineTo(17 * u, 4 * u)
+            quadraticTo(16 * u, 15 * u, 10 * u, 22 * u)
+            lineTo(3 * u, 18 * u)
+            quadraticTo(8 * u, 12 * u, 9 * u, 2 * u)
+            close()
+        }
+        drawPath(body, color)
+        val seam = Path().apply {
+            moveTo(13 * u, 6 * u)
+            quadraticTo(12 * u, 12 * u, 8 * u, 18 * u)
+        }
+        drawPath(seam, Color.Black.copy(alpha = 0.45f), style = Stroke(1.1f * u))
+    }
+}
+
+@Composable
+internal fun OutlinedHudText(text: String, style: TextStyle, modifier: Modifier = Modifier) {
+    val strokeWidth = with(LocalDensity.current) { 1.8.dp.toPx() }
+    Box(modifier) {
+        Text(
+            text,
+            modifier = Modifier.clearAndSetSemantics {},
+            color = Color.Black.copy(alpha = 0.9f),
+            style = style.copy(drawStyle = Stroke(width = strokeWidth, join = StrokeJoin.Round)),
+        )
+        Text(text, color = Color.White, style = style)
+    }
+}

@@ -65,10 +65,17 @@ internal fun rememberChooseTrainingGun(context: Context, settings: GameSettings)
 @Composable
 internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> Unit) {
     val settings = gameSettings(context)
+    var quickSettings by remember { mutableStateOf(false) }
+    var showDrills by remember { mutableStateOf(false) }
+    if (quickSettings) QuickGameplaySettings(context, HudPreviewMode.RANGE) { quickSettings = false }
+    val reduceEffects = settings.reducedMotion || thermalQuality(context)
     val onGun = rememberChooseTrainingGun(context, settings)
     val gun = rememberPracticeGun(settings.gun)
     val spec = gun.spec
     var shot by remember { mutableLongStateOf(0L) }
+    var impacts by remember { mutableStateOf(emptyList<RangeImpact>()) }
+    var hitDamage by remember { mutableIntStateOf(0) }
+    var eliminated by remember { mutableStateOf(false) }
     var hit by remember { mutableLongStateOf(0L) }
     var sessionShots by remember { mutableLongStateOf(0L) }
     var sessionHits by remember { mutableLongStateOf(0L) }
@@ -76,9 +83,39 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
     var pitch by remember { mutableFloatStateOf(0f) }
     var targetHp by remember { mutableIntStateOf(100) }
     var hitAt by remember { mutableLongStateOf(-1_000L) }
+    var downAt by remember { mutableLongStateOf(-1_000L) }
+    var respawnAt by remember { mutableLongStateOf(-1_000L) }
     var firstHitAt by remember { mutableLongStateOf(0L) }
     var lastClearMs by remember { mutableStateOf<Long?>(null) }
+    var showLookHint by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        delay(4_000L)
+        showLookHint = false
+    }
     var feedback by remember { mutableStateOf<String?>(null) }
+    val records = remember(context) { context.getSharedPreferences("range_drills", Context.MODE_PRIVATE) }
+    var best by remember { mutableIntStateOf(records.getInt("best", 0)) }
+    var drillEnd by remember { mutableLongStateOf(0L) }
+    var drillSeconds by remember { mutableIntStateOf(0) }
+    var drillScore by remember { mutableIntStateOf(0) }
+    var drillFinished by remember { mutableStateOf(false) }
+    LaunchedEffect(drillEnd) {
+        while (drillEnd > 0) {
+            val remaining = drillEnd - SystemClock.elapsedRealtime()
+            if (remaining <= 0) {
+                drillEnd = 0
+                drillSeconds = 0
+                drillFinished = true
+                if (drillScore > best) {
+                    best = drillScore
+                    records.edit().putInt("best", best).apply()
+                }
+                break
+            }
+            drillSeconds = ((remaining + 999) / 1000).toInt()
+            delay(100)
+        }
+    }
     var movingTarget by remember { mutableStateOf(false) }
     var targetX by remember { mutableFloatStateOf(0f) }
     var blindUntil by remember { mutableLongStateOf(0L) }
@@ -115,6 +152,7 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
             delay(950)
             targetHp = 100
             firstHitAt = 0
+            respawnAt = SystemClock.elapsedRealtime()
         }
     }
     LaunchedEffect(shot, stage.blast) {
@@ -130,7 +168,13 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
         if (firstHitAt == 0L) firstHitAt = now
         val damage = minOf(targetHp, amount)
         targetHp -= damage
-        if (targetHp == 0) lastClearMs = now - firstHitAt
+        eliminated = targetHp == 0
+        if (eliminated) {
+            downAt = now
+            if (drillEnd > 0 && now < drillEnd) drillScore++
+            lastClearMs = now - firstHitAt
+        }
+        hitDamage = damage
         return damage
     }
     LaunchedEffect(stage.thrownAt, resets) {
@@ -146,8 +190,9 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 feedback = if (caught) "Drone blinded" else "Miss"
             }
             GrenadeSpec.FRAG -> feedback = if (caught) {
-                val damage = damageTarget(grenade.damage)
-                if (targetHp == 0) "Target down  −$damage" else "−$damage"
+                damageTarget(grenade.damage)
+                hit++
+                null
             } else "Miss"
         }
         stage.explode(grenade, own = true)
@@ -167,16 +212,17 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 modifier = Modifier.fillMaxSize(),
                 loadout = settings.loadout,
                 mirrored = settings.mirrored,
-                reducedMotion = settings.reducedMotion,
+                reducedMotion = reduceEffects,
                 volume = settings.volume,
                 haptics = settings.haptics,
                 strongHaptics = settings.strongHaptics,
                 shot = shot,
                 hit = hit,
+                hitSound = settings.hitSound,
                 reloadEnd = gun.reloadEnd,
                 reloadDurationMs = spec.reloadStepMs,
                 aiming = aiming,
-                range = RangeScene(yaw, pitch, targetHp == 0, hitAt, targetX),
+                range = RangeScene(yaw, pitch, targetHp == 0, hitAt, targetX, downAt, respawnAt),
             )
             Box(Modifier.fillMaxSize().pointerInput(sight) {
                 detectDragGestures { change, drag ->
@@ -192,6 +238,7 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 RangeScene.targetPlaneOffset(SHOTGUN_VIEWPORT_RADIUS, zoom)
             } else 0.0
             val hasTarget = targetHp > 0 && smoke < 1f && aimHits(yaw, pitch, spread, targetX)
+            RangeImpacts(impacts, yaw, pitch, zoom, reduceEffects)
             RoundHud(
                 health = 100,
                 ammo = gun.ammo,
@@ -201,12 +248,14 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 shotgunSpread = spec.effect == WeaponEffect.SPREAD,
                 eliminations = 0,
                 seconds = 0,
-                status = feedback ?: if (sessionShots == 0L && stage.thrownAt == 0L && yaw == 0f && pitch == 0f) "Drag to look around" else null,
+                status = feedback ?: if (showLookHint && sessionShots == 0L && stage.thrownAt == 0L && yaw == 0f && pitch == 0f) "Drag to look around" else null,
                 reloading = gun.reloading,
                 reticle = if (hasTarget) ReticleResult.VISIBLE_PERSON else ReticleResult.NO_TARGET,
                 protected = false,
-                firingAllowed = gun.canFire,
+                firingAllowed = !quickSettings && !showDrills && gun.canFire,
                 hitEvent = hit,
+                hitDamage = hitDamage,
+                eliminated = eliminated,
                 mirrored = settings.mirrored,
                 sight = sight,
                 aim = aim,
@@ -217,19 +266,17 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                     if (!gun.fire()) return@fire
                     shot++
                     sessionShots++
+                    val now = SystemClock.elapsedRealtime()
+                    rangeImpact(yaw, pitch, targetX, hasTarget, now)?.let {
+                        impacts = appendRangeImpact(impacts, it)
+                    }
                     if (!hasTarget) {
                         feedback = if (smoke == 1f) "Nobody can hit through the smoke" else "Miss"
                         return@fire
                     }
                     hit++
                     sessionHits++
-                    val damage = damageTarget(spec.damage)
-                    feedback = when {
-                        targetHp == 0 -> "Target down  −$damage"
-                        spec.effect == WeaponEffect.CONCUSS -> "Concussed  −$damage"
-                        spec.effect == WeaponEffect.FLINCH -> "Flinch  −$damage"
-                        else -> "−$damage"
-                    }
+                    damageTarget(spec.damage)
                 },
                 onReload = gun::reload,
                 onMenu = onBack,
@@ -238,7 +285,7 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 hudLayout = settings.hudLayout,
                 reloadEnabled = gun.canReload,
                 grenade = {
-                    GrenadeButton(settings.grenade, grenades, enabled = true) {
+                    GrenadeButton(settings.grenade, grenades, enabled = !quickSettings && !showDrills) {
                         if (grenades > 0) {
                             grenades--
                             stage.toss(settings.grenade)
@@ -247,40 +294,62 @@ internal fun RangeScreen(context: Context, onBack: () -> Unit, onCamera: () -> U
                 },
                 overlay = { GrenadeLayer(stage, smoke, 0f, settings.mirrored, settings.reducedMotion) },
                 trainingHeader = {
-                    TrainingHudHeader(settings, onBack, onCamera, cameraMode = false, choose = onGun) {
-                        HudPill(padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Target $targetHp / 100", color = AltPalette.WarmOffWhite,
-                                    style = MaterialTheme.typography.labelLarge)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    TextButton(onClick = { movingTarget = !movingTarget }) {
-                                        Text(if (movingTarget) "Moving" else "Stationary")
-                                    }
-                                    TextButton(onClick = {
-                                        targetHp = 100
-                                        firstHitAt = 0
-                                        lastClearMs = null
-                                        feedback = null
-                                        yaw = 0f
-                                        pitch = 0f
-                                        sessionShots = 0
-                                        sessionHits = 0
-                                        hitAt = -1_000L
-                                        gun.reset()
-                                        stage.clear()
-                                        grenades = GrenadeSpec.PER_LIFE
-                                        smokeUntil = 0
-                                        blindUntil = 0
-                                        resets++
-                                    }) { Text("Reset") }
-                                }
-                                val accuracy = if (sessionShots == 0L) "–" else "${sessionHits * 100 / sessionShots}%"
-                                Text(
-                                    "Accuracy $accuracy" + (lastClearMs?.let { "  Last ${"%.1f".format(it / 1000.0)} s" } ?: ""),
-                                    color = AltPalette.WarmOffWhite, style = MaterialTheme.typography.labelMedium,
-                                )
-                            }
-                        }
+                    TrainingHudHeader(
+                        settings, onBack, onCamera, cameraMode = false, choose = onGun,
+                        onSettings = { quickSettings = true },
+                        drills = {
+                            DrillMenu(
+                                expanded = showDrills,
+                                onExpandedChange = { showDrills = it },
+                                running = drillEnd > 0,
+                                finished = drillFinished,
+                                movingTarget = movingTarget,
+                                best = best,
+                                accuracy = if (sessionShots > 0) sessionHits * 100 / sessionShots else null,
+                                lastClearMs = lastClearMs,
+                                onStart = {
+                                    drillScore = 0
+                                    drillFinished = false
+                                    drillSeconds = 30
+                                    drillEnd = SystemClock.elapsedRealtime() + 30_000L
+                                    movingTarget = true
+                                    targetHp = 100
+                                    firstHitAt = 0
+                                    sessionShots = 0
+                                    sessionHits = 0
+                                    gun.reset()
+                                },
+                                onToggleTarget = { movingTarget = !movingTarget },
+                                onReset = {
+                                    drillEnd = 0
+                                    drillFinished = false
+                                    targetHp = 100
+                                    firstHitAt = 0
+                                    lastClearMs = null
+                                    feedback = null
+                                    yaw = 0f
+                                    pitch = 0f
+                                    sessionShots = 0
+                                    sessionHits = 0
+                                    hitAt = -1_000L
+                                    downAt = -1_000L
+                                    respawnAt = -1_000L
+                                    gun.reset()
+                                    stage.clear()
+                                    grenades = GrenadeSpec.PER_LIFE
+                                    smokeUntil = 0
+                                    blindUntil = 0
+                                    resets++
+                                    impacts = emptyList()
+                                    eliminated = false
+                                },
+                            )
+                        },
+                    ) {
+                        val score = if (drillEnd > 0 || drillFinished) {
+                            "${drillSeconds}s  ·  $drillScore / $best best"
+                        } else "Target $targetHp / 100"
+                        TrainingReadout(score)
                     }
                 },
             )
@@ -319,27 +388,104 @@ internal fun BoxScope.TrainingHudHeader(
     onSwitchMode: () -> Unit,
     cameraMode: Boolean,
     choose: (Gun) -> Unit,
+    onSettings: () -> Unit,
+    drills: (@Composable () -> Unit)? = null,
     readout: @Composable () -> Unit,
 ) {
     val backLabel = stringResource(R.string.back)
     val modeLabel = stringResource(if (cameraMode) R.string.range else R.string.camera_check)
-    HudPiece(settings.hudLayout, HudPart.HEALTH, settings.mirrored) {
-        HudPill(strong = true, padding = PaddingValues(0.dp)) {
-            IconButton(onClick = onBack, modifier = Modifier.semantics { contentDescription = backLabel }) {
-                BackChevronIcon(color = AltPalette.WarmOffWhite, size = 18.dp)
+    val trainingLayout = settings.hudLayout
+    HudPiece(trainingLayout, HudPart.TRAINING_BACK, settings.mirrored) {
+        IconButton(onClick = onBack, modifier = Modifier.semantics { contentDescription = backLabel }) {
+            BackChevronIcon(color = AltPalette.WarmOffWhite, size = 18.dp)
+        }
+    }
+    HudPiece(trainingLayout, HudPart.TIMER, settings.mirrored, content = readout)
+    HudPiece(trainingLayout, HudPart.TRAINING_MENU, settings.mirrored) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            drills?.invoke()
+            RangePicker(settings.gun, choose)
+            IconButton(onClick = onSwitchMode, modifier = Modifier.semantics { contentDescription = modeLabel }) {
+                if (cameraMode) FireReticleIcon(color = AltPalette.WarmOffWhite, size = 21.dp)
+                else AimStepIcon(color = AltPalette.WarmOffWhite, size = 21.dp)
+            }
+            IconButton(onClick = onSettings, modifier = Modifier.semantics { contentDescription = "Game settings" }) {
+                SettingsLineIcon(AltPalette.WarmOffWhite, 22.dp)
             }
         }
     }
-    HudPiece(settings.hudLayout, HudPart.TIMER, settings.mirrored, content = readout)
-    HudPiece(settings.hudLayout, HudPart.MENU, settings.mirrored) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            RangePicker(settings.gun, choose)
-            HudPill(strong = true, padding = PaddingValues(0.dp)) {
-                IconButton(onClick = onSwitchMode, modifier = Modifier.semantics { contentDescription = modeLabel }) {
-                    if (cameraMode) FireReticleIcon(color = AltPalette.WarmOffWhite, size = 21.dp)
-                    else AimStepIcon(color = AltPalette.WarmOffWhite, size = 21.dp)
-                }
+}
+
+@Composable
+internal fun TrainingReadout(text: String) {
+    Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+        OutlinedHudText(text, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+internal fun DrillMenuButton(expanded: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "Range drills" }) {
+        androidx.compose.foundation.Canvas(Modifier.size(22.dp)) {
+            val ink = if (expanded) AltPalette.ChampagneGold else AltPalette.WarmOffWhite
+            val stroke = 1.5.dp.toPx()
+            val dial = center.copy(y = size.height * 0.58f)
+            drawCircle(ink, radius = size.width * 0.32f, center = dial,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+            drawLine(ink, dial, dial.copy(y = size.height * 0.40f), stroke)
+            drawLine(ink, center.copy(x = size.width * 0.38f, y = size.height * 0.10f),
+                center.copy(x = size.width * 0.62f, y = size.height * 0.10f), stroke)
+            drawLine(ink, center.copy(y = size.height * 0.10f), center.copy(y = size.height * 0.26f), stroke)
+        }
+    }
+}
+
+@Composable
+private fun DrillMenu(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    running: Boolean,
+    finished: Boolean,
+    movingTarget: Boolean,
+    best: Int,
+    accuracy: Long?,
+    lastClearMs: Long?,
+    onStart: () -> Unit,
+    onToggleTarget: () -> Unit,
+    onReset: () -> Unit,
+) {
+    Box {
+        DrillMenuButton(expanded, onClick = { onExpandedChange(!expanded) })
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { onExpandedChange(false) },
+            modifier = Modifier.widthIn(min = 204.dp),
+            shape = TacticalActionShape,
+            containerColor = StagePanel,
+        ) {
+            Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp)) {
+                Text("Range drills", color = AltPalette.WarmOffWhite, style = MaterialTheme.typography.titleSmall)
+                val stats = listOfNotNull("Best $best", accuracy?.let { "Accuracy $it%" },
+                    lastClearMs?.let { "Clear ${it / 1000.0}s" })
+                Text(stats.joinToString("  ·  "), color = AltPalette.SoftInkMuted, style = MaterialTheme.typography.labelSmall)
             }
+            HorizontalDivider(color = AltPalette.WarmBorder)
+            DropdownMenuItem(
+                text = {
+                    Text(if (running) "Restart 30s drill" else if (finished) "Retry 30s drill" else "Start 30s drill",
+                        color = AltPalette.ChampagneGold)
+                },
+                onClick = { onExpandedChange(false); onStart() },
+            )
+            DropdownMenuItem(
+                text = { Text("Target motion") },
+                trailingIcon = { Text(if (movingTarget) "Moving" else "Stationary", color = AltPalette.SoftInkMuted) },
+                onClick = { onToggleTarget() },
+            )
+            DropdownMenuItem(
+                text = { Text("Reset range") },
+                onClick = { onExpandedChange(false); onReset() },
+            )
         }
     }
 }
