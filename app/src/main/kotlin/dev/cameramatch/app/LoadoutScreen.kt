@@ -12,6 +12,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +64,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.cameramatch.core.GrenadeSpec
 import dev.cameramatch.presentation.Finish
 import dev.cameramatch.presentation.Gun
 import dev.cameramatch.presentation.Loadout
@@ -71,16 +74,19 @@ import dev.cameramatch.presentation.availableSights
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private enum class Part(val title: String) { GUN("Gun"), FINISH("Skin"), MUZZLE("Muzzle"), SIGHT("Sight") }
+private enum class Part(val title: String) { GUN("Gun"), FINISH("Skin"), MUZZLE("Muzzle"), SIGHT("Sight"), GRENADE("Grenade") }
 
-private class Option(val title: String, val picture: String?, val chosen: Boolean, val result: Loadout, val note: String? = null)
+private class Option(
+    val title: String, val picture: String?, val chosen: Boolean, val note: String? = null, val choose: () -> Unit,
+)
 
-/** Choose a gun, its skin, muzzle and sight. The gun itself is drawn by [MenuStage] behind these controls. */
+/** Choose a gun, its skin, muzzle and sight, and the grenade. The gun itself is drawn by [MenuStage] behind these controls. */
 @Composable
 internal fun LoadoutControls(
     settings: GameSettings,
     busy: Boolean,
     onChange: (Loadout) -> Unit,
+    onGrenade: (GrenadeSpec) -> Unit,
     onShot: () -> Unit,
     onReload: () -> Unit,
     onBack: () -> Unit,
@@ -126,33 +132,40 @@ internal fun LoadoutControls(
             Modifier.fillMaxWidth()
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to StageBlack.copy(alpha = 0.92f), 1f to StageBlack)),
         ) {
-            Row(Modifier.selectableGroup().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (entry in Part.entries) {
                     PartTab(entry.title, entry == part) { chosenPart = entry }
                 }
             }
             AnimatedContent(
                 part, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(90)) }, label = "part",
-            ) { shown -> OptionRow(options(shown, settings), onChange) }
+            ) { shown -> OptionRow(options(shown, settings, onChange, onGrenade)) }
         }
     }
 }
 
-private fun options(part: Part, settings: GameSettings): List<Option> {
+private fun options(
+    part: Part, settings: GameSettings, onChange: (Loadout) -> Unit, onGrenade: (GrenadeSpec) -> Unit,
+): List<Option> {
     val current = settings.loadout
     fun zoom(sight: Sight) = (if (sight.zoom % 1f == 0f) "${sight.zoom.toInt()}" else "${sight.zoom}") + "x zoom"
     return when (part) {
         Part.GUN -> Gun.entries.map {
-            Option(it.title, it.picture, it == current.gun, settings.loadouts.getValue(it), "${it.spec.damage} damage")
+            Option(it.title, it.picture, it == current.gun, "${it.spec.damage} damage") { onChange(settings.loadouts.getValue(it)) }
         }
-        Part.FINISH -> Finish.entries.map { Option(it.title, it.picture ?: current.gun.picture, it == current.finish, current.copy(finish = it)) }
+        Part.FINISH -> Finish.entries.map {
+            Option(it.title, it.picture ?: current.gun.picture, it == current.finish) { onChange(current.copy(finish = it)) }
+        }
         Part.MUZZLE -> current.gun.availableMuzzles.map {
-            Option(it.title, it.picture, it == current.muzzle, current.copy(muzzle = it),
-                "Fixed muzzle".takeIf { current.gun.availableMuzzles.size == 1 })
+            val note = "Fixed muzzle".takeIf { current.gun.availableMuzzles.size == 1 }
+            Option(it.title, it.picture, it == current.muzzle, note) { onChange(current.copy(muzzle = it)) }
         }
         Part.SIGHT -> current.gun.availableSights.map {
             val note = if (current.gun.availableSights.size == 1) "Fixed sight" else zoom(it)
-            Option(it.title, it.picture, it == current.sight, current.copy(sight = it), note)
+            Option(it.title, it.picture, it == current.sight, note) { onChange(current.copy(sight = it)) }
+        }
+        Part.GRENADE -> GrenadeSpec.entries.map {
+            Option(it.title, it.picture, it == settings.grenade, it.note) { onGrenade(it) }
         }
     }
 }
@@ -190,14 +203,14 @@ private fun PartTab(text: String, chosen: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun OptionRow(options: List<Option>, onChange: (Loadout) -> Unit) {
+private fun OptionRow(options: List<Option>) {
     val list = rememberLazyListState((options.indexOfFirst { it.chosen } - 1).coerceAtLeast(0))
     LazyRow(
         Modifier.fillMaxWidth().selectableGroup(),
         state = list,
         contentPadding = PaddingValues(start = 28.dp, end = 28.dp, top = 6.dp, bottom = 18.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) { items(options, key = { it.title }) { OptionCard(it) { if (!it.chosen) onChange(it.result) } } }
+    ) { items(options, key = { it.title }) { OptionCard(it) { if (!it.chosen) it.choose() } } }
 }
 
 @Composable

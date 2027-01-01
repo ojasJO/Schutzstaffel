@@ -28,6 +28,7 @@ import dev.cameramatch.vision.ReticleResult
 import dev.cameramatch.vision.ShotMatch
 import dev.cameramatch.vision.TorsoView
 import dev.cameramatch.vision.assessShot
+import dev.cameramatch.core.GrenadeSpec
 import dev.cameramatch.core.WeaponEffect
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -61,6 +62,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     val opponentLook = OpponentLook()
     private val delayedShots = DelayedShots<Shot>()
     private var reloadAfterShots = false
+    private var pendingThrow by mutableStateOf(0L)
 
     var welcome: Welcome? by mutableStateOf(null)
         private set
@@ -85,6 +87,9 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     /** Rounds already fired on this phone that still wait for their camera frame. */
     var waitingShots by mutableStateOf(0)
         private set
+    /** Local time of the last throw, for its picture and sound. */
+    var thrownAt by mutableStateOf(0L)
+        private set
     var damageEvent: Damage? by mutableStateOf(null)
         private set
     var hitEventId by mutableStateOf(0L)
@@ -97,6 +102,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     val player: PlayerState? get() = snapshot?.playersList?.firstOrNull { it.slot == welcome?.slot }
     val qualifiedGroups: List<GroupCapability> get() = welcome?.qualifiedGroupsList.orEmpty()
     val displayAmmo: Int get() = ((player?.ammo ?: 0) - pending.size - waitingShots).coerceAtLeast(0)
+    val grenades: Int get() = if (pendingThrow > 0) 0 else player?.grenades ?: 0
     val connected: Boolean get() = link != null && !disconnected && active
 
     private class Embedded(
@@ -233,8 +239,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
 
     private fun receiveOnMain(handle: Long, message: ServerEnvelope) = main(handle) {
         if (!ProtocolVersion.accepts(message.major)) {
-            status = "The host uses an incompatible version."
-            disconnectHost(status)
+            refuse(versionMessage(message.major))
             return@main
         }
         when (message.bodyCase) {
@@ -291,12 +296,14 @@ internal class MatchController(private val context: Context) : AutoCloseable {
                     pending = pending.filterKeys { it > fresh.lastProcessedSequence && (acknowledged[it] ?: Long.MAX_VALUE) > fresh.revision }
                     acknowledged = acknowledged.filterKeys { it in pending }
                 }
+                if (fresh.lastProcessedSequence >= pendingThrow || previous?.matchId != fresh.matchId) pendingThrow = 0
                 if (fresh.playersList.none { it.slot != welcome?.slot && !it.departed }) opponentLook.clear()
                 snapshot = fresh
                 groupCalibration = groupGallery.sync(fresh, welcome?.slot ?: 0)
             }
             ServerEnvelope.BodyCase.COMMAND_RESULT -> {
                 val ack = message.commandResult
+                if (!ack.accepted && ack.sequence == pendingThrow) pendingThrow = 0
                 if (!ack.accepted || (snapshot?.revision ?: 0) >= ack.revision) pending = pending - ack.sequence
                 else if (ack.sequence in pending) acknowledged = acknowledged + (ack.sequence to ack.revision)
                 if (ack.reason == RejectionReason.REJECTION_REASON_OUT_OF_ORDER) {
@@ -477,6 +484,31 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         }
     }
 
+    fun throwGrenade(grenade: GrenadeSpec) {
+        val own = player ?: return
+        val state = snapshot ?: return
+        if (grenades == 0 || !canAct(state, own)) return
+        val seq = nextSequence + 1
+        val command = ThrowGrenade.newBuilder().setMatchId(state.matchId).setSequence(seq).setThrowerLifeId(own.lifeId)
+            .setGrenade(GrenadeType.valueOf("GRENADE_TYPE_${grenade.name}"))
+        if (link?.send(envelope().setThrowGrenade(command).build()) == true) {
+            nextSequence = seq
+            pendingThrow = seq
+            thrownAt = SystemClock.elapsedRealtime()
+        }
+    }
+
+    /** Tells the room whom this phone's camera saw when its own grenade went off, or null for nobody. */
+    fun reportGrenade(target: PlayerState?) {
+        val own = player ?: return
+        val state = snapshot ?: return
+        if (!connected) return
+        val seq = nextSequence + 1
+        val report = GrenadeReport.newBuilder().setMatchId(state.matchId).setSequence(seq).setThrowerLifeId(own.lifeId)
+        if (target != null) report.setTargetSlot(target.slot).setTargetLifeId(target.lifeId)
+        if (link?.send(envelope().setGrenadeReport(report).build()) == true) nextSequence = seq
+    }
+
     private fun dropDelayedShots() {
         delayedShots.clear()
         waitingShots = 0
@@ -491,7 +523,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         }
         val own = player ?: return
         val state = snapshot ?: return
-        if (connected && state.phase == RoomPhase.ROOM_PHASE_ACTIVE && own.health > 0) {
+        if (canAct(state, own)) {
             val seq = nextSequence + 1
             if (link?.send(envelope().setReload(Reload.newBuilder().setMatchId(state.matchId)
                 .setSequence(seq).setShooterLifeId(own.lifeId)).build()) == true
@@ -513,9 +545,12 @@ internal class MatchController(private val context: Context) : AutoCloseable {
     fun authorityTime(now: Long = SystemClock.elapsedRealtime()): Long =
         if (snapshot?.hasPausedAtMs() == true) snapshot?.pausedAtMs ?: now + offsetMs else now + offsetMs
 
-    private fun canFire(state: Snapshot, own: PlayerState) = connected &&
+    private fun canAct(state: Snapshot, own: PlayerState) = connected &&
         state.phase == RoomPhase.ROOM_PHASE_ACTIVE && !state.hasPausedAtMs() && own.health > 0 &&
-        displayAmmo > 0 && (own.spec.loadsSingleRounds || !own.hasReloadUntilMs() || own.reloadUntilMs <= authorityTime())
+        !(own.hasFlashedUntilMs() && own.flashedUntilMs > authorityTime())
+
+    private fun canFire(state: Snapshot, own: PlayerState) = canAct(state, own) && displayAmmo > 0 &&
+        (own.spec.loadsSingleRounds || !own.hasReloadUntilMs() || own.reloadUntilMs <= authorityTime())
 
     fun heartbeat() {
         val now = SystemClock.elapsedRealtime()
@@ -554,6 +589,7 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         disconnected = true
         pending = emptyMap()
         reloadAfterShots = false
+        pendingThrow = 0
         invitation = null
         admission = null
         status = "Connection lost. Trying to rejoin…"
@@ -576,6 +612,16 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         executor.execute { old?.close(); host?.close() }
     }
 
+    /** Leaves a host that this phone cannot play with. Its late messages must not replace the reason on the screen. */
+    private fun refuse(reason: String) {
+        disconnectHost(reason)
+        generation++
+        welcome = null
+        connecting = false
+        disconnected = false
+        reconnectDeadline = 0
+    }
+
     private fun rejectionMessage(reason: RejectionReason): String = when (reason) {
         RejectionReason.REJECTION_REASON_ADMISSION_DENIED -> "The invitation was denied or has expired."
         RejectionReason.REJECTION_REASON_ROOM_NOT_FOUND -> "Room not found."
@@ -595,6 +641,8 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         RejectionReason.REJECTION_REASON_FULL_MAGAZINE -> "Magazine is already full."
         RejectionReason.REJECTION_REASON_ELIMINATED -> "Wait to respawn."
         RejectionReason.REJECTION_REASON_WRONG_LIFE -> "That action expired after respawning."
+        RejectionReason.REJECTION_REASON_NO_GRENADE -> "No grenade left. The next life brings another."
+        RejectionReason.REJECTION_REASON_FLASHED -> "You can't see yet."
         RejectionReason.REJECTION_REASON_WRONG_MATCH -> "That action belonged to an earlier match."
         else -> "The host rejected the request."
     }
@@ -620,3 +668,8 @@ internal class MatchController(private val context: Context) : AutoCloseable {
         executor.shutdown()
     }
 }
+
+/** Both phones must follow the same rules, so an older app has to be updated first. */
+internal fun versionMessage(hostMajor: Int): String =
+    if (hostMajor < ProtocolVersion.MAJOR) "The host has an older version of ALT REALITY. Update the app on that phone, then join again."
+    else "This phone has an older version of ALT REALITY. Update the app, then join again."

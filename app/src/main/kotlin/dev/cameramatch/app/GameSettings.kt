@@ -59,6 +59,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.cameramatch.core.GrenadeSpec
 import dev.cameramatch.presentation.Gun
 import dev.cameramatch.presentation.Loadout
 import kotlinx.coroutines.delay
@@ -77,6 +78,7 @@ private val volumeKey = floatPreferencesKey("volume")
 private val musicVolumeKey = floatPreferencesKey("music_volume")
 private val hudLayoutKey = stringPreferencesKey("hud_layout")
 private val gunKey = stringPreferencesKey("gun")
+private val grenadeKey = stringPreferencesKey("grenade")
 private val loadoutKeys = Gun.entries.associateWith { stringPreferencesKey("loadout_${it.name}") }
 
 // The last known settings, so that a new screen does not first draw the defaults.
@@ -93,6 +95,7 @@ internal data class GameSettings(
     val strongHaptics: Boolean = false,
     val loaded: Boolean = false,
     val musicVolume: Float = 0.30f,
+    val grenade: GrenadeSpec = GrenadeSpec.FRAG,
 ) {
     val loadout get() = loadouts.getValue(gun)
 }
@@ -103,6 +106,10 @@ internal suspend fun saveLoadout(context: Context, loadout: Loadout) {
         it[gunKey] = loadout.gun.name
         it[loadoutKeys.getValue(loadout.gun)] = loadout.withSupportedParts().saved()
     }
+}
+
+internal suspend fun saveGrenade(context: Context, grenade: GrenadeSpec) {
+    context.gameSettings.edit { it[grenadeKey] = grenade.name }
 }
 
 @Composable
@@ -120,6 +127,7 @@ internal fun gameSettings(context: Context): GameSettings {
                 strongHaptics = saved[strongerHapticKey] ?: false,
                 loaded = true,
                 musicVolume = (saved[musicVolumeKey] ?: 0.30f).coerceIn(0f, 1f),
+                grenade = GrenadeSpec.entries.firstOrNull { it.name == saved[grenadeKey] } ?: GrenadeSpec.FRAG,
             )
         }.catch { if (it is IOException) emit(latest.takeIf { it.loaded } ?: GameSettings(loaded = true)) else throw it }.onEach { latest = it }
     }

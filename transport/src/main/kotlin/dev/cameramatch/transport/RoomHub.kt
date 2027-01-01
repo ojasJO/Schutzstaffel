@@ -213,6 +213,19 @@ class RoomHub(
                     sequence = it.sequence
                     Command.Reload(it.shooterLifeId)
                 }
+                ClientEnvelope.BodyCase.THROW_GRENADE -> message.throwGrenade.let {
+                    match = it.matchId
+                    sequence = it.sequence
+                    val grenade = it.grenade.core() ?: return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
+                    Command.ThrowGrenade(it.throwerLifeId, grenade)
+                }
+                ClientEnvelope.BodyCase.GRENADE_REPORT -> message.grenadeReport.let {
+                    match = it.matchId
+                    sequence = it.sequence
+                    if (it.hasTargetSlot() != it.hasTargetLifeId()) return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)
+                    val target = if (it.hasTargetSlot()) Target(it.targetSlot, it.targetLifeId) else null
+                    Command.GrenadeReport(it.throwerLifeId, target)
+                }
                 ClientEnvelope.BodyCase.SELECT_WEAPON -> {
                     val weapon = message.selectWeapon.weapon.core()
                         ?: return error(RejectionReason.REJECTION_REASON_BAD_REQUEST)

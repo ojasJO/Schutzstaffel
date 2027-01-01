@@ -33,6 +33,9 @@ data class PlayerState(
     val acceptedShots: Int = 0,
     val confirmedHits: Int = 0,
     val weapon: WeaponSpec = WeaponSpec.RIFLE,
+    val grenades: Int = GrenadeSpec.PER_LIFE,
+    val grenade: LiveGrenade? = null,
+    val flashedUntil: Long? = null,
 )
 
 data class RoomState(
@@ -52,6 +55,7 @@ data class RoomState(
     val hostSuspendedUntil: Long? = null,
     val lastAdvancedMs: Long = 0,
     val endReason: EndReason? = null,
+    val smokeUntil: Long? = null,
 ) {
     val teamScores: Map<Int, Int>
         get() = players.values.filter { it.team != null }.groupBy { checkNotNull(it.team) }
@@ -90,6 +94,9 @@ sealed interface Command {
     data class Shot(val shooterLifeId: Long, val target: Target? = null) : Command
     data class Reload(val shooterLifeId: Long) : Command
     data class SelectWeapon(val weapon: WeaponSpec) : Command
+    data class ThrowGrenade(val throwerLifeId: Long, val grenade: GrenadeSpec) : Command
+    /** Whom the thrower's camera saw when the grenade went off. */
+    data class GrenadeReport(val throwerLifeId: Long, val target: Target? = null) : Command
 }
 
 data class Target(val slot: Int, val lifeId: Long)
@@ -97,7 +104,7 @@ data class Target(val slot: Int, val lifeId: Long)
 enum class Reason {
     OK, WRONG_PHASE, INVALID_SLOT, ROOM_FULL, NOT_CONNECTED, NOT_OWNER, STALE_ROSTER,
     STALE_CALIBRATION, ROSTER_NOT_READY, INVALID_TEAMS, PAUSED, STALE_LIFE, ELIMINATED,
-    RELOADING, EMPTY, TOO_EARLY, MAGAZINE_FULL, RESERVATION_EXPIRED,
+    RELOADING, EMPTY, TOO_EARLY, MAGAZINE_FULL, RESERVATION_EXPIRED, NO_GRENADE, FLASHED,
 }
 
 enum class EventKind {
@@ -123,6 +130,9 @@ data class GameEvent(
     val lifeId: Long? = null,
     val value: Int? = null,
     val endReason: EndReason? = null,
+    val damage: Int? = null,
+    /** Set when a grenade and not a gun caused this. */
+    val grenade: GrenadeSpec? = null,
 )
 
 data class Transition(val state: RoomState, val reply: Reply?, val events: List<GameEvent>)

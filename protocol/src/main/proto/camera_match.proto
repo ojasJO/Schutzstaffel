@@ -32,6 +32,8 @@ message ClientEnvelope {
     Leave leave = 24;
     ConfigureRoom configure_room = 25;
     SelectWeapon select_weapon = 26;
+    ThrowGrenade throw_grenade = 27;
+    GrenadeReport grenade_report = 28;
   }
 }
 
@@ -73,6 +75,13 @@ enum WeaponType {
   reserved 7;
   reserved "WEAPON_TYPE_PROJECTOR";
   WEAPON_TYPE_CARBINE = 8;
+}
+
+enum GrenadeType {
+  GRENADE_TYPE_UNSPECIFIED = 0;
+  GRENADE_TYPE_FRAG = 1;
+  GRENADE_TYPE_FLASH = 2;
+  GRENADE_TYPE_SMOKE = 3;
 }
 
 enum RoomPhase {
@@ -118,6 +127,8 @@ enum RejectionReason {
   REJECTION_REASON_ROOM_EXPIRED = 21;
   REJECTION_REASON_SERVER_BUSY = 22;
   REJECTION_REASON_GROUP_UNQUALIFIED = 23;
+  REJECTION_REASON_NO_GRENADE = 24;
+  REJECTION_REASON_FLASHED = 25;
 }
 
 enum EndReason {
@@ -229,6 +240,23 @@ message SelectWeapon {
   WeaponType weapon = 1;
 }
 
+// The authority times the fuse. For a frag or flash, the thrower then sends one GrenadeReport.
+message ThrowGrenade {
+  string match_id = 1;
+  uint64 sequence = 2;
+  uint64 thrower_life_id = 3;
+  GrenadeType grenade = 4;
+}
+
+// Whom the thrower's camera saw when the grenade went off. No target means nobody.
+message GrenadeReport {
+  string match_id = 1;
+  uint64 sequence = 2;
+  uint64 thrower_life_id = 3;
+  optional uint32 target_slot = 4;
+  optional uint64 target_life_id = 5;
+}
+
 message Welcome {
   string room_id = 1;
   uint32 slot = 2;
@@ -275,6 +303,11 @@ message PlayerState {
   bool departed = 17;
   bool calibrated = 18;
   WeaponType weapon = 19;
+  uint32 grenades = 20;
+  // Set together while this player's grenade is in the air.
+  GrenadeType live_grenade = 21;
+  optional uint64 grenade_explodes_at_ms = 22;
+  optional uint64 flashed_until_ms = 23;
 }
 
 message LobbyState {
@@ -314,6 +347,8 @@ message Damage {
   uint64 target_life_id = 3;
   uint32 damage = 4;
   uint32 health = 5;
+  // Unspecified when a gun caused the damage.
+  GrenadeType grenade = 6;
 }
 
 message Eliminated {
@@ -379,6 +414,7 @@ message Snapshot {
   optional uint64 paused_at_ms = 13;
   uint32 calibration_stage = 14;
   optional uint32 calibration_subject = 15;
+  optional uint64 smoke_until_ms = 16;
 }
 
 message MatchEnd {

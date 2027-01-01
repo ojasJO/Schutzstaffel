@@ -34,14 +34,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RoomHubCapabilityGateTest {
-    private class TestPeer(hub: RoomHub, private val minor: Int = ProtocolVersion.MINOR) {
+    private class TestPeer(
+        hub: RoomHub,
+        private val minor: Int = ProtocolVersion.MINOR,
+        private val major: Int = ProtocolVersion.MAJOR,
+    ) {
         val inbox = CopyOnWriteArrayList<ServerEnvelope>()
         val peer = hub.open(inbox::add)
 
         fun send(configure: ClientEnvelope.Builder.() -> Unit) {
             peer.receive(
                 ClientEnvelope.newBuilder()
-                    .setMajor(ProtocolVersion.MAJOR)
+                    .setMajor(major)
                     .setMinor(minor)
                     .apply(configure)
                     .build(),
@@ -52,6 +56,18 @@ class RoomHubCapabilityGateTest {
         fun latestSnapshot() = inbox.last { it.hasSnapshot() }.snapshot
         fun latestCommandResult() = inbox.last { it.hasCommandResult() }.commandResult
         fun latestError() = inbox.last { it.hasError() }.error
+    }
+
+    @Test
+    fun aPhoneWithAnotherVersionLearnsTheRoomsVersionAndCannotJoin() {
+        RoomHub(Hosting.LAN, clock = AuthorityClock { 0L }).use { hub ->
+            val old = TestPeer(hub, minor = 1, major = ProtocolVersion.MAJOR - 1)
+            old.send { setHello(Hello.newBuilder().setBuild(1)) }
+            old.send { setCreateRoom(CreateRoom.getDefaultInstance()) }
+            assertEquals(RejectionReason.REJECTION_REASON_PROTOCOL, old.latestError().reason)
+            assertTrue(old.inbox.all { it.major == ProtocolVersion.MAJOR && it.hasError() })
+            assertEquals(0, hub.activeRooms)
+        }
     }
 
     @Test

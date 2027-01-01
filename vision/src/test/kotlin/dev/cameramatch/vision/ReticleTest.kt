@@ -41,6 +41,21 @@ class ReticleTest {
         assertEquals(ReticleResult.OTHER_PERSON, assessReticle(covered, aim, 3_000, 4, shotgunSpread = true))
     }
 
+    @Test fun aBlastReachesAVisibleOpponentNearTheCrosshairOnly() {
+        fun blast(from: Int, to: Int, strangers: Set<Int> = emptySet(), rows: IntRange = 10..89): ReticleResult {
+            val person = PersonMask(100, 100, BooleanArray(10_000) { it % 100 in from..to && it / 100 in rows }, 0.9f)
+            val frame = LocalObservation(1, 1_000, 2_000, 100, 4, 100, 100, "test", identity, listOf(person))
+            return assessBlast(ShotMatch.Found(frame.withStrangers(strangers)))
+        }
+        assertEquals(ReticleResult.VISIBLE_PERSON, blast(45, 55))
+        assertEquals(ReticleResult.VISIBLE_PERSON, blast(68, 90))
+        assertEquals(ReticleResult.NO_TARGET, blast(82, 99))
+        assertEquals(ReticleResult.OTHER_PERSON, blast(45, 55, strangers = setOf(0)))
+        // One hand above the sofa.
+        assertEquals(ReticleResult.NO_TARGET, blast(48, 53, rows = 48..53))
+        assertEquals(ReticleResult.STALE, assessBlast(ShotMatch.Missed))
+    }
+
     @Test fun rejectsFutureStaleAndAfterTransformChange() {
         assertEquals(ReticleResult.STALE, assessReticle(observed(listOf(mask)), Point(5.0, 5.0), 3_000, 5))
         assertEquals(ReticleResult.STALE, assessReticle(observed(listOf(mask)), Point(5.0, 5.0), 1_500, 4))

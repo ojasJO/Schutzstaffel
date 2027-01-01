@@ -26,13 +26,17 @@ The first release candidate is a complete two-player game over both transports. 
 
 ### Deliberate exclusions
 
-No armor, inventory, grenades, healing, special powers, minimap, headshot multiplier, voice chat, ranked play, advertising, progression or host migration. World-anchored grenades and proximity effects would require a separate shared spatial model. A decorative weapon attached to the viewport needs no plane detection or AR session.
+No armor, inventory, healing, special powers, minimap, headshot multiplier, voice chat, ranked play, advertising, progression or host migration. Grenades that land at a point in the room and other proximity effects would require a separate shared spatial model. A decorative weapon attached to the viewport needs no plane detection or AR session.
 
 ### Guns and customization
 
 A player can choose a rifle, carbine, submachine gun, pistol, revolver, shotgun, or sniper rifle from the home screen. Each gun has its own damage, fire interval, magazine and reload time, listed in section 3. The room receives the chosen gun and enforces its numbers.
 
 Each gun can have a skin, a silencer or compensator, and iron sights, a red dot, a holographic sight or a 3x scope. These parts are saved on the phone and never sent to the room. They change looks, sound and zoom, and never damage, fire rate or reload time.
+
+### Grenades
+
+A player also picks a frag, flash or smoke grenade and gets one per life. The room knows no positions, so a grenade never lands anywhere. The authority times a 1.5 second fuse and warns the opponent. When the fuse ends, the thrower's camera reports whether the opponent is still visible inside a ring around the crosshair. Whoever takes cover in time is safe. Smoke needs no report, because it covers both screens.
 
 The sight button zooms the camera. The scope gives 3x on every gun and the other sights give 1.5x, so no gun sees further than another. The person model receives the same zoomed picture.
 
@@ -60,7 +64,7 @@ The sight button zooms the camera. The scope gives 3x on every gun and the other
 
 Keep touch controls within display cutout and gesture insets. Start with a 76 dp fire target and at least 48 dp for other actions. Support mirrored controls, scalable UI, high-contrast symbols, reduced motion, adjustable audio and optional haptics. Track the firing pointer by ID. Cancel on pointer loss, focus loss, menu open, ACTION_CANCEL, elimination or disconnect. Opening the local menu does not pause other players.
 
-White reticle means no valid target. Small inward brackets indicate a locally eligible target. A barred symbol indicates teammate or protection. A separate cross flashes only after the authority confirms damage. Use a short local sound and animation for firing. Play incoming damage feedback only on authoritative events. Avoid continuous warnings or full-screen flashes that obscure the camera.
+White reticle means no valid target. Small inward brackets indicate a locally eligible target. A barred symbol indicates teammate or protection. A separate cross flashes only after the authority confirms damage. Use a short local sound and animation for firing. Play incoming damage feedback only on authoritative events. Avoid continuous warnings and full-screen flashes that obscure the camera. A flash grenade is the one exception. It fades once without flickering, and reduced motion replaces the white with a dark amber.
 
 ## 3. Rules and state machines
 
@@ -91,6 +95,14 @@ White reticle means no valid target. Small inward brackets indicate a locally el
 | Sniper rifle | 75 | 1050 ms | 5 | 2.6 s | Delays the target's next shot by 0.4 s |
 
 `WeaponSpec.kt` holds these numbers. The shotgun spread ring is used for hit checks in virtual practice, camera practice, and duels. A valid center hit or at least two outer samples on one eligible opponent count as one hit. A bystander under the center reticle blocks the shot. Group modes retain their center-reticle attribution. The sniper has a fixed 3x scope, and the shotgun has a fixed muzzle. With the rifle, five hits eliminate a full-health player and the ideal time from first to fifth shot is 800 ms. A full magazine fires its last round at 4.8 seconds. The earliest following round is at 6.8 seconds after automatic reload. Use those values in deterministic tests.
+
+| Grenade | Effect | Decided by |
+|---|---|---|
+| Frag | 60 damage | The thrower's camera, 1.5 s after the throw |
+| Flash | The target cannot see, fire, reload or throw for 2.5 s | The thrower's camera, 1.5 s after the throw |
+| Smoke | Nobody can hit anybody while it is thick. It rises for 0.4 s and clears during the last 1.2 of 5 s | The authority alone |
+
+`GrenadeSpec.kt` holds these numbers. The authority accepts the thrower's report up to one second after the blast. Grenades do not hurt teammates, protected players or the thrower. One that is already in the air still goes off after its thrower is out. A pause also stops fuses, flashes and smoke.
 
 - Room lifecycle follows Lobby → Calibration → Countdown → Active → Results → Closed. A rematch returns to Lobby. A LAN host shutdown or unrecoverable outage can enter Aborted.
 - Player lifecycle follows Joining → Ready → Alive → Eliminated → Protected → Alive. Protected players can fire. A separate connectivity flag prevents disconnected clients from submitting inputs.

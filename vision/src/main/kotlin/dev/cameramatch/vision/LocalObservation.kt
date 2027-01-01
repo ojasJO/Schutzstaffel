@@ -274,6 +274,17 @@ class ObservationRing(private val capacity: Int = 8) {
         }.minByOrNull { abs(it.sceneTimeNanos - displayed) }?.let(ShotMatch::Found) ?: ShotMatch.Missed
     }
 
+    /**
+     * Finds the frame closest to a grenade's blast. A player has one grenade per life, so a phone that skips frames
+     * may use one that is further away than a round allows, and also one from shortly after the blast.
+     */
+    fun matchBlast(atNanos: Long, currentGeneration: Long, nowNanos: Long): ShotMatch = match(
+        atNanos + BLAST_WINDOW_NANOS, currentGeneration, nowNanos,
+        displayDelayNanos = BLAST_WINDOW_NANOS + 80_000_000L,
+        toleranceNanos = BLAST_WINDOW_NANOS,
+        deadlineNanos = BLAST_DECISION_NANOS - BLAST_WINDOW_NANOS,
+    )
+
     /** Also excludes in-flight observations captured before disposal or pause. */
     @Synchronized
     fun invalidate(atNanos: Long) {
@@ -335,6 +346,36 @@ fun assessShot(match: ShotMatch, firedGeneration: Long, shotgunSpread: Boolean =
     val center = Point(frame.previewWidth / 2.0, frame.previewHeight / 2.0)
     return assessReticle(frame, center, frame.completedAtNanos, firedGeneration, maxAgeNanos = Long.MAX_VALUE, shotgunSpread = shotgunSpread)
 }
+
+/** The blast is decided this long after it at the latest. The authority accepts the report for one second. */
+const val BLAST_DECISION_NANOS = 750_000_000L
+private const val BLAST_WINDOW_NANOS = 400_000_000L
+
+/** Radius of a grenade's blast around the crosshair, relative to the shorter viewport dimension. */
+const val BLAST_VIEWPORT_RADIUS = 0.3
+
+/**
+ * Judges a grenade on the frame of its blast. The opponent is hit when enough of them shows inside the blast circle.
+ * Someone who hides behind furniture in time is safe, and one exposed hand is not enough.
+ */
+fun assessBlast(match: ShotMatch): ReticleResult {
+    val frame = (match as? ShotMatch.Found)?.observation ?: return ReticleResult.STALE
+    val step = minOf(frame.previewWidth, frame.previewHeight) * BLAST_VIEWPORT_RADIUS / BLAST_STEPS
+    val seen = mutableMapOf<Int, Int>()
+    for (y in -BLAST_STEPS..BLAST_STEPS) for (x in -BLAST_STEPS..BLAST_STEPS) {
+        if (x * x + y * y > BLAST_STEPS * BLAST_STEPS) continue
+        val person = frame.personAt(Point(frame.previewWidth / 2.0 + x * step, frame.previewHeight / 2.0 + y * step))
+        if (person != null) seen[person] = (seen[person] ?: 0) + 1
+    }
+    val caught = seen.filterValues { it >= 3 }.keys
+    return when {
+        caught.isEmpty() -> ReticleResult.NO_TARGET
+        frame.strangers.containsAll(caught) -> ReticleResult.OTHER_PERSON
+        else -> ReticleResult.VISIBLE_PERSON
+    }
+}
+
+private const val BLAST_STEPS = 6
 
 data class GroupReticleAssessment(val result: ReticleResult, val maskIndex: Int? = null)
 

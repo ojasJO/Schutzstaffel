@@ -50,17 +50,28 @@ internal fun WeaponType.core(): dev.cameramatch.core.WeaponSpec? = when (this) {
 
 private fun dev.cameramatch.core.WeaponSpec.wire(): WeaponType = WeaponType.valueOf("WEAPON_TYPE_$name")
 
+internal fun GrenadeType.core(): dev.cameramatch.core.GrenadeSpec? = when (this) {
+    GrenadeType.GRENADE_TYPE_FRAG -> dev.cameramatch.core.GrenadeSpec.FRAG
+    GrenadeType.GRENADE_TYPE_FLASH -> dev.cameramatch.core.GrenadeSpec.FLASH
+    GrenadeType.GRENADE_TYPE_SMOKE -> dev.cameramatch.core.GrenadeSpec.SMOKE
+    GrenadeType.GRENADE_TYPE_UNSPECIFIED, GrenadeType.UNRECOGNIZED -> null
+}
+
+private fun dev.cameramatch.core.GrenadeSpec.wire(): GrenadeType = GrenadeType.valueOf("GRENADE_TYPE_$name")
+
 private fun dev.cameramatch.core.PlayerState.wire(): PlayerState = PlayerState.newBuilder()
     .setSlot(slot).setLifeId(lifeId).setHealth(hp).setAmmo(ammo).setNextFireAtMs(nextFireAt)
     .setConnected(connected).setReady(ready).setEliminations(eliminations).setDeaths(deaths)
     .setAcceptedShots(acceptedShots).setConfirmedHits(confirmedHits).setDeparted(departed).setCalibrated(calibrated)
-    .setWeapon(weapon.wire())
+    .setWeapon(weapon.wire()).setGrenades(grenades)
     .also { builder ->
         team?.let(builder::setTeam)
         reloadUntil?.let(builder::setReloadUntilMs)
         respawnAt?.let(builder::setRespawnAtMs)
         protectedUntil?.let(builder::setProtectedUntilMs)
         reservedUntil?.let(builder::setReservedUntilMs)
+        grenade?.let { builder.setLiveGrenade(it.spec.wire()).setGrenadeExplodesAtMs(it.explodesAt) }
+        flashedUntil?.let(builder::setFlashedUntilMs)
     }.build()
 
 private fun RoomState.wireScores() = teamScores.toSortedMap().map { (team, score) ->
@@ -78,6 +89,7 @@ internal fun RoomState.wireSnapshot(lastProcessed: Long): ServerEnvelope = envel
             endsAt?.let(builder::setEndsAtMs)
             pausedAt?.let(builder::setPausedAtMs)
             calibrationSubject?.let(builder::setCalibrationSubject)
+            smokeUntil?.let(builder::setSmokeUntilMs)
         },
 ).build()
 
@@ -103,6 +115,8 @@ internal fun CommandResponse.wire(state: RoomState, slot: Int): ServerEnvelope {
                 Reason.TOO_EARLY -> RejectionReason.REJECTION_REASON_COOLDOWN
                 Reason.MAGAZINE_FULL -> RejectionReason.REJECTION_REASON_FULL_MAGAZINE
                 Reason.ROOM_FULL -> RejectionReason.REJECTION_REASON_ROOM_FULL
+                Reason.NO_GRENADE -> RejectionReason.REJECTION_REASON_NO_GRENADE
+                Reason.FLASHED -> RejectionReason.REJECTION_REASON_FLASHED
                 else -> RejectionReason.REJECTION_REASON_BAD_REQUEST
             }
         }
@@ -133,7 +147,8 @@ internal fun GameEvent.wire(state: RoomState): ServerEnvelope? {
             if (player == null || target == null) return null
             builder.setEvent(event.setDamage(Damage.newBuilder().setShooterSlot(player.slot)
                 .setTargetSlot(target.slot).setTargetLifeId(lifeId ?: target.lifeId)
-                .setDamage(player.weapon.damage).setHealth(value ?: target.hp)))
+                .setDamage(damage ?: 0).setHealth(value ?: target.hp)
+                .also { b -> grenade?.let { b.setGrenade(it.wire()) } }))
         }
         EventKind.ELIMINATED -> {
             if (player == null || target == null) return null

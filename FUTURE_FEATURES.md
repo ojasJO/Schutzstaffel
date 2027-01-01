@@ -26,19 +26,11 @@ Planned ideas for Alt Reality, grounded in its existing architecture (on-device 
 
 Because there are no 3D world positions in a real room, utilities work as **authority-timed status effects** enforced through the same serialized, idempotent `RoomAuthority` command boundary as `Fire` and `Reload`.
 
-### Flashbang
-- **Trigger:** Aim at an opponent (`VISIBLE_PERSON` in 1v1; attributed `targetSlot` in group modes) and tap the Utility button.
-- **Effect:** Blinds and stuns the target for ~2.5 s (whiteout fade + ringing audio + haptic pulse).
-- **Authority rule:** Server sets `flash_until_ms` on target and rejects `Fire` / `Reload` until expired. Cleared immediately on elimination / respawn (`lifeId` scoped).
-- **Group behavior:** Ignores teammates in Team mode.
-- **Accessibility:** When **Reduced motion** is enabled, swap the harsh full-white flash for a soft dark/amber dim overlay.
-- **Optional v2 polish:** 0.6 s beep fuse + gyro turn-away dodge to reduce blind duration.
+> **Done:** Frag, flash and smoke grenades. Section 3 of [PRD.md](PRD.md) has their rules, and `game-core/src/main/kotlin/dev/cameramatch/core/GrenadeSpec.kt` their numbers.
 
-### Smoke Grenade
-- **Trigger:** Tap the Utility button (finite charge per round/life, e.g. `1` per player).
-- **1v1 Duel:** **Mutual smoke** — fills *both* screens with layered, drifting smoke (~5 s: 0.4 s fade-in, 4 s hold, 1.2 s clear) + hiss sound, forcing both players to reposition IRL.
-- **Group (FFA / Teams):** **Targeted smoke** on an attributed opponent (~5 s), or a shorter **room-wide smoke pulse** (~3.5–4 s) on a long cooldown (20–30 s) so group fights stay readable.
-- **Authority rule:** Server sets `smoke_until_ms` and blocks hits during peak smoke so modified clients cannot bypass it by hiding the overlay. Cleared on death / respawn.
+### Grenade polish
+- **Turn away from a flash:** The gyroscope of the target's phone could shorten the blindness when they turn around in time.
+- **Smoke in group modes:** Room-wide smoke may stop a large fight for too long. Try smoke for one attributed opponent, or a shorter room-wide pulse with a long cooldown.
 
 ### Shield / Overheal Stim
 - 1 charge per life: temporary 2–3 s shield bar or +50 HP burst with a subtle golden edge vignette and audio hum for crossing open room space.

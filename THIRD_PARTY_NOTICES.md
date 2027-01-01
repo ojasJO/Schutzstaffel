@@ -29,6 +29,18 @@ This project's own work:
 - The patterns in `assets/skins/`, made by `presentation/tools/make_skins.py`. The painted sheets in its gun folders also contain the textures of the gun, so the gun's credit applies to them.
 - The small pictures `*.webp` in `assets/guns/` and `assets/attachments/`, which show the models above.
 
+## Grenades
+
+The pictures in `assets/grenades/` show the frag, flash and smoke grenade models of [zees-games/fc-weapons](https://github.com/zees-games/fc-weapons), at the commit named above. The models are fc-weapons' own work under CC0 1.0 and are not in the app.
+
+| File in `app/src/main/res/raw` | Original recording | Author |
+|---|---|---|
+| `grenade_frag.ogg` | [Explosions](https://opengameart.org/content/explosions-4) | EZduzziteh |
+| `grenade_flash.ogg` | [Flash bang sound](https://opengameart.org/content/flash-bang-sound) | teeeece |
+| `grenade_smoke.ogg` | [Steam release sounds](https://opengameart.org/content/steam-release-sounds) | bart |
+
+The recordings are CC0 1.0, trimmed by fc-weapons and not changed here. `grenade_beep.ogg` and `grenade_ring.ogg` are this project's own work. [`presentation/tools/import_grenades.py`](presentation/tools/import_grenades.py) draws the pictures and rebuilds the sounds from the pinned sources.
+
 ## Light
 
 `studio.bin` in `presentation/src/main/assets/light` holds the reflections of [Studio Small 09](https://polyhaven.com/a/studio_small_09) by Sergej Majboroda, Poly Haven, CC0 1.0. `presentation/tools/make_light.py` converts it.

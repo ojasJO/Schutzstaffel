@@ -48,14 +48,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import dev.cameramatch.camera.CameraSession
 import dev.cameramatch.camera.CameraStatus
+import dev.cameramatch.core.GrenadeSpec
 import dev.cameramatch.core.WeaponEffect
 import dev.cameramatch.lan.LanInvitation
 import dev.cameramatch.lan.LanQr
 import dev.cameramatch.presentation.Sight
 import dev.cameramatch.presentation.WeaponLayer
 import dev.cameramatch.protocol.MatchMode
+import dev.cameramatch.protocol.PlayerState
 import dev.cameramatch.protocol.RoomPhase
 import dev.cameramatch.protocol.TeamAssignment
+import dev.cameramatch.vision.BLAST_DECISION_NANOS
 import dev.cameramatch.vision.EnrollmentSample
 import dev.cameramatch.vision.LocalObservation
 import dev.cameramatch.vision.LookScan
@@ -63,8 +66,10 @@ import dev.cameramatch.vision.ObservationRing
 import dev.cameramatch.vision.OpponentLook
 import dev.cameramatch.vision.Point
 import dev.cameramatch.vision.ReticleResult
+import dev.cameramatch.vision.ShotMatch
 import dev.cameramatch.vision.ScanHint
 import dev.cameramatch.vision.TorsoView
+import dev.cameramatch.vision.assessBlast
 import dev.cameramatch.vision.assessGroupReticle
 import dev.cameramatch.vision.assessReticle
 import kotlinx.coroutines.delay
@@ -260,10 +265,15 @@ internal fun MatchScreen(
                     } else null
                     client.shoot(candidate)
                 }
+                // Fuses, smoke and blindness wait while the match is paused.
+                val roundNow = if (state.hasPausedAtMs()) minOf(state.pausedAtMs, authorityNow) else authorityNow
+                val grenades = matchGrenades(client, frames, activity, settings, own, cameraSession, groupMode, roundNow)
+                val smoke = if (state.hasSmokeUntilMs()) GrenadeSpec.smokeDensity(state.smokeUntilMs, roundNow) else 0f
+                val flashed = own.hasFlashedUntilMs() && own.flashedUntilMs > roundNow
                 val hitEvent = if (client.damageEvent?.shooterSlot == own.slot) client.hitEventId else 0L
                 val spec = own.spec
                 val reloading = own.hasReloadUntilMs() && own.reloadUntilMs > authorityNow
-                val canAim = showCamera && client.connected && !state.hasPausedAtMs() && own.health > 0 && !reloading && !menu
+                val canAim = showCamera && client.connected && !state.hasPausedAtMs() && own.health > 0 && !reloading && !menu && !flashed
                 // Reloading or being out of the round lowers the gun. The player aims again when ready.
                 LaunchedEffect(canAim) { if (!canAim) wantsAim = false }
                 val aiming = wantsAim && canAim
@@ -302,14 +312,18 @@ internal fun MatchScreen(
                         own.health == 0 -> "Respawn in ${((own.respawnAtMs - authorityNow + 999) / 1000).coerceAtLeast(0)}"
                         modelFailure != null -> modelFailure
                         !focused -> "Tap the screen to resume firing."
+                        flashed -> "Blinded"
+                        grenades.incoming -> "Grenade! Get out of sight"
                         !lastFresh -> "Hold steady or move into better light"
+                        smoke == 1f -> "Nobody can hit through the smoke"
+                        opponent?.hasFlashedUntilMs() == true && opponent.flashedUntilMs > roundNow -> "They are blinded"
                         evaluated == ReticleResult.OTHER_PERSON -> "Someone else is in the way."
                         else -> null
                     },
                     reloading = reloading,
                     reticle = evaluated,
                     protected = protected,
-                    firingAllowed = firingAllowed && (!reloading || (spec.loadsSingleRounds && client.displayAmmo > 0)),
+                    firingAllowed = firingAllowed && !flashed && (!reloading || (spec.loadsSingleRounds && client.displayAmmo > 0)),
                     hitEvent = hitEvent,
                     mirrored = settings.mirrored,
                     sight = loadout.sight,
@@ -321,9 +335,20 @@ internal fun MatchScreen(
                     reloadDeadlineMs = if (reloading) now + (own.reloadUntilMs - authorityNow) else 0L,
                     reloadDurationMs = spec.reloadStepMs,
                     onFire = shoot,
-                    reloadEnabled = firingAllowed && !reloading && client.displayAmmo < spec.magazine,
+                    reloadEnabled = firingAllowed && !flashed && !reloading && client.displayAmmo < spec.magazine,
                     onReload = client::reload,
                     onMenu = { menu = true },
+                    grenade = {
+                        GrenadeButton(settings.grenade, client.grenades, firingAllowed && !flashed) {
+                            client.throwGrenade(settings.grenade)
+                        }
+                    },
+                    overlay = {
+                        GrenadeLayer(
+                            grenades.stage, smoke, if (flashed) flashStrength(own.flashedUntilMs, roundNow) else 0f,
+                            settings.mirrored, settings.reducedMotion, centerOnly = groupMode,
+                        )
+                    },
                 )
                 if (menu) AlertDialog(
                     onDismissRequest = { menu = false },
@@ -832,6 +857,68 @@ internal fun MatchScreen(
             }
         }
     }
+}
+
+private class MatchGrenades(val stage: GrenadeStage, val incoming: Boolean)
+
+/** Shows every grenade of the round, and lets this phone's camera decide the ones thrown from it. */
+@Composable
+private fun matchGrenades(
+    client: MatchController,
+    frames: ObservationRing,
+    activity: ComponentActivity,
+    settings: GameSettings,
+    own: PlayerState,
+    camera: CameraSession?,
+    groupMode: Boolean,
+    roomNow: Long,
+): MatchGrenades {
+    val stage = remember { GrenadeStage() }
+    val watch = remember { GrenadeWatch() }
+    val sounds = rememberGrenadeSounds(activity, settings)
+    val session by rememberUpdatedState(camera)
+    val players = client.snapshot?.playersList.orEmpty()
+    LaunchedEffect(client.thrownAt) {
+        if (SystemClock.elapsedRealtime() - client.thrownAt < GrenadeSpec.FUSE_MS) stage.toss(settings.grenade, client.thrownAt)
+    }
+    LaunchedEffect(client.grenades > 0) { if (client.grenades > 0) stage.cancelToss() }
+    LaunchedEffect(players, roomNow) {
+        for (blast in watch.update(players, roomNow)) stage.explode(blast.spec, own = blast.slot == own.slot)
+    }
+    val explodesAt = if (own.airborne.let { it != null && it != GrenadeSpec.SMOKE }) own.grenadeExplodesAtMs else 0L
+    LaunchedEffect(explodesAt) {
+        if (explodesAt == 0L) return@LaunchedEffect
+        // After a pause the grenade gets a new time, which starts this again.
+        while (client.snapshot?.hasPausedAtMs() == true || client.authorityTime() < explodesAt) delay(8)
+        val at = SystemClock.elapsedRealtimeNanos()
+        val generation = session?.previewGeneration
+        // The opponent's life is fixed now, so somebody who returns later is not hit by an old blast.
+        val target = if (groupMode && generation != null) {
+            frames.select(at, generation, maxAgeNanos = LiveFrameNanos)?.let {
+                val center = Point(it.previewWidth / 2.0, it.previewHeight / 2.0)
+                client.attributeGroupTarget(it, center, at, generation, LiveFrameNanos)
+            }
+        } else client.snapshot?.playersList?.singleOrNull { it.slot != own.slot && !it.departed }
+        var frame: ShotMatch = ShotMatch.Missed
+        var waited = 0L
+        while (!groupMode && frame !is ShotMatch.Found && waited <= BLAST_DECISION_NANOS) {
+            delay(8)
+            val nanos = SystemClock.elapsedRealtimeNanos()
+            waited = nanos - at
+            // Aiming at this moment changes the picture, so the camera's current state counts.
+            frame = session?.previewGeneration?.let { frames.matchBlast(at, it, nanos) } ?: ShotMatch.Missed
+        }
+        client.reportGrenade(target.takeIf { groupMode || assessBlast(frame) == ReticleResult.VISIBLE_PERSON })
+    }
+    val incoming = players.any {
+        it.slot != own.slot && it.airborne != null && it.airborne != GrenadeSpec.SMOKE && it.grenadeExplodesAtMs > roomNow &&
+            !(it.hasTeam() && own.hasTeam() && it.team == own.team)
+    }
+    GrenadeCues(
+        stage, sounds, settings.haptics, incoming = incoming && own.health > 0,
+        flashed = own.hasFlashedUntilMs() && own.flashedUntilMs > roomNow,
+    )
+    return MatchGrenades(stage, incoming && own.health > 0)
 }
 
 /** Shows the opponent to the phone from every side, so rounds that reach somebody else do not count. */
@@ -1486,6 +1573,8 @@ internal fun RoundHud(
     reloadDurationMs: Long = 2_000L,
     reloadEnabled: Boolean = firingAllowed && !reloading,
     trainingHeader: (@Composable BoxScope.() -> Unit)? = null,
+    grenade: (@Composable () -> Unit)? = null,
+    overlay: @Composable () -> Unit = {},
 ) {
     var held by remember { mutableStateOf(false) }
     var confirmed by remember { mutableStateOf(false) }
@@ -1520,6 +1609,7 @@ internal fun RoundHud(
     }
     Box(Modifier.fillMaxSize()) {
         AimPicture(sight, aim, shotgunSpread, reticle == ReticleResult.VISIBLE_PERSON, protected, confirmed)
+        overlay()
 
         Box(Modifier.fillMaxSize().safeDrawingPadding().padding(14.dp)) {
             if (trainingHeader != null) {
@@ -1643,6 +1733,7 @@ internal fun RoundHud(
             }
 
             HudPiece(hudLayout, HudPart.AIM, mirrored) { AimButton(sight, aiming, canAim, onClick = onAim) }
+            if (grenade != null) HudPiece(hudLayout, HudPart.GRENADE, mirrored, content = grenade)
 
             HudPiece(hudLayout, HudPart.RELOAD, mirrored) {
                 Box(

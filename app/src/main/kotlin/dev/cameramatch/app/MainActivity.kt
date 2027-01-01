@@ -301,7 +301,7 @@ private fun HowToPlayScreen(onBack: () -> Unit) {
                 GuideCard(
                     modifier = m,
                     title = "Take cover",
-                    body = "Use furniture to break line of sight. Out of view means safe.",
+                    body = "Use furniture to break line of sight. Out of view means safe, also from grenades.",
                     imageHeight = imageHeight,
                     visual = {
                         Image(
@@ -317,7 +317,7 @@ private fun HowToPlayScreen(onBack: () -> Unit) {
                 GuideCard(
                     modifier = m,
                     title = "Respawn",
-                    body = "When you are out, wait for the timer, then get back in.",
+                    body = "When you are out, wait for the timer, then get back in with a new grenade.",
                     imageHeight = imageHeight,
                     visual = {
                         Image(

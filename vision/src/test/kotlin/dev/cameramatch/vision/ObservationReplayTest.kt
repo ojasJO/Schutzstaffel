@@ -160,6 +160,29 @@ class ObservationReplayTest {
         assertSame(ShotMatch.Missed, moved.match(ms(1_000), 1, ms(1_200)))
     }
 
+    @Test
+    fun aBlastUsesTheClosestFrameEvenOnAPhoneThatSkipsFrames() {
+        val before = snapshot(1, 700, 940)
+        val after = snapshot(2, 1_150, 1_400)
+        val ring = ObservationRing()
+        assertTrue(ring.record(before, 1))
+        assertSame(ShotMatch.Waiting, ring.matchBlast(ms(1_000), 1, ms(1_300)))
+        assertSame(before, found(ring.matchBlast(ms(1_000), 1, ms(1_750))))
+        assertTrue(ring.record(after, 1))
+        // 220 ms before the picture that was on the screen, and 230 ms after it.
+        assertSame(before, found(ring.matchBlast(ms(1_000), 1, ms(1_400))))
+        assertTrue(ring.record(snapshot(3, 900, 1_120), 1))
+        assertEquals(3L, found(ring.matchBlast(ms(1_000), 1, ms(1_400))).frameId)
+
+        val late = ObservationRing()
+        assertTrue(late.record(after, 1))
+        assertSame(after, found(late.matchBlast(ms(1_000), 1, ms(1_400))))
+        // A picture from long before or after the blast says nothing about it.
+        assertSame(ShotMatch.Missed, late.matchBlast(ms(1_700), 1, ms(2_450)))
+        assertSame(ShotMatch.Missed, late.matchBlast(ms(600), 1, ms(1_400)))
+        assertSame(ShotMatch.Missed, late.matchBlast(ms(1_000), 2, ms(1_400)))
+    }
+
     private fun found(match: ShotMatch) = (match as ShotMatch.Found).observation
 
     private fun snapshot(
